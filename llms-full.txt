@@ -1,0 +1,4189 @@
+# Installation
+
+## System Requirements
+
+- **PHP**: 8.3 or higher
+- **Laravel**: 12.x or 13.x
+- **Filament**: 5.6.3 or higher
+
+## Installation
+
+```bash
+composer require padmission/data-lens
+php artisan data-lens:install
+```
+
+The interactive installer will:
+
+- Detect existing Filament panels
+- Publish migrations and configuration
+- Run database migrations
+- Configure the plugin with your preferences
+- Register the plugin in your panel provider(s)
+- Suggest security configurations
+
+### Register the Plugin
+
+If you skip the interactive installer, register the plugin manually in your panel provider:
+
+```php
+use Padmission\DataLens\DataLensPlugin;
+
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugins([
+            DataLensPlugin::make()
+        ]);
+}
+```
+
+## Configure Theme
+
+Add Data Lens to your Filament theme to ensure all styles are included. If you have not yet created a custom theme, follow the [Filament theming documentation](https://filamentphp.com/docs/5.x/styling/overview#creating-a-custom-theme){rel="&#x22;nofollow&#x22;"} to create one.
+
+Add to your `theme.css`:
+
+```css
+@source '../../../../vendor/padmission/data-lens';
+```
+
+Then rebuild your theme assets:
+
+```bash
+npm run build
+```
+
+## Manual Installation
+
+If you prefer to manually configure Data Lens instead of using the interactive installer:
+
+### 1. Publish and Run Migrations
+
+```bash
+php artisan vendor:publish --tag="data-lens-migrations"
+```
+
+**Important**: For multi-tenant support, configure `tenant_aware = true` in the config file **before** running migrations.
+
+> See the [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) guide for step-by-step instructions.
+
+```bash
+php artisan migrate
+```
+
+### 2. Register the Plugin
+
+In your Filament panel provider:
+
+```php
+use Padmission\DataLens\DataLensPlugin;
+
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugins([
+            DataLensPlugin::make()
+        ]);
+}
+```
+
+### 3. Configure Scheduled Reports (Optional)
+
+To enable scheduled reports, add this to your Laravel scheduler:
+
+```php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('data-lens:check-scheduled-reports')->everyMinute();
+```
+
+Add this to `routes/console.php`.
+
+## Verification
+
+After installation:
+
+1. Visit your Filament admin panel
+2. Look for "Custom Reports" in the navigation
+3. Create your first report to test functionality
+
+## Next Steps
+
+- Follow the [Quickstart](https://padmission.github.io/data-lens/getting-started/quickstart) to create your first report
+- See [Configuration](https://padmission.github.io/data-lens/essentials/configuration) for the full list of plugin and config options
+
+
+# Quickstart
+
+Once Data Lens is installed and the plugin is registered on your panel, you're ready to build your first report.
+
+## Creating a Report
+
+1. Navigate to "Custom Reports" in your Filament panel
+2. Click "New Custom Report"
+3. Enter a name and select your data model
+
+## Adding Columns
+
+Use the column builder to add:
+
+- Direct model fields
+- Related model fields through relationships
+- Aggregate columns for calculations
+
+## That's It
+
+Save the report and you'll see your data in the report table. From here you can:
+
+- Format columns (colors, prefixes/suffixes, icons, numeric and date formatting)
+- Add aggregate and calculated columns
+- Filter with the visual filter builder
+- Share the report with other users
+- Export to CSV/XLSX or schedule email delivery
+
+See the [Reports](https://padmission.github.io/data-lens/usage/reports) guide for the full walkthrough of these features.
+
+
+# Upgrade Guide
+
+## Standard Upgrade
+
+```bash
+composer update padmission/data-lens
+php artisan migrate
+```
+
+When Composer installs or updates packages, Laravel runs `php artisan package:discover`. Data Lens hooks into it and copies any of its migrations your app does not have yet into `database/migrations`, listing each file it adds. It does the same before `php artisan migrate`, for builds that run Composer with `--no-scripts`. Commit the new migration files with the upgrade.
+
+It only adds migrations to an app that already has Data Lens migrations published (run `php artisan data-lens:install` to install), and it recognises migrations published under the names earlier releases used. Every Data Lens migration checks the schema before changing it, so a migration that ends up published twice does nothing the second time.
+
+Data Lens never runs migrations itself: your deploy pipeline still runs `php artisan migrate`.
+
+### Publishing Migrations Yourself
+
+To turn automatic publishing off, set this in your `.env`:
+
+```bash
+DATA_LENS_AUTO_PUBLISH_MIGRATIONS=false
+```
+
+Then publish new migrations and clear Data Lens caches after each update with:
+
+```bash
+php artisan data-lens:upgrade
+php artisan migrate
+```
+
+## Upgrading from 3.x to 4.0
+
+4.0 tightens defaults that used to allow too much, and replaces the export pipeline. Work through this list before you deploy. The `CHANGELOG.md` in the repository has the full detail for each item.
+
+### 1. Run the new migrations
+
+```bash
+composer update padmission/data-lens
+php artisan migrate
+php artisan data-lens:clear-cache
+```
+
+Composer publishes any Data Lens migrations your app is missing (see [Standard Upgrade](https://padmission.github.io/data-lens/#standard-upgrade)); depending on the 3.x version you come from, that is up to five migrations, `07_` to `11_`. Commit them with the upgrade. Clearing the cache drops entries written under the old cache keys.
+
+### 2. Multi-tenant apps: allow cross-tenant reporting where you mean it
+
+With `tenant_aware` on, a report on a tenant-owned table now throws `MissingTenantException` when no tenant resolves, instead of returning every tenant's rows. The reports API answers `500` in that case. If a context reports across tenants on purpose (for example an admin panel without a tenant), allow it explicitly:
+
+```php
+// config/data-lens.php
+'tenant_context' => [
+    'allow_without_tenant' => [\App\Support\AdminReporting::class, 'acrossTenants'],
+],
+```
+
+The callable is asked only when no tenant resolves, so it never widens a query that has one.
+
+### 3. Review who may manage schedules, API access and summaries
+
+- `manageSchedules` now follows `schedule` and then `update`, `manageApi` and `createSummary` follow `update`, and `export` follows `view`. With the default policy that means only the report's creator manages schedules, API keys and summaries, while anyone who can view it can export. This applies to your own policy too, whenever it doesn't define those methods, and when your policy defines none of them the report's creator still manages their own reports. To keep letting shared viewers do these things, define `manageSchedules`, `manageApi` or `createSummary` in your policy (or with `Gate::define()` or `authorizeUsing()`).
+- If `app/Policies/CustomReportPolicy.php` was generated by an older `data-lens:install`, it allows everything to everyone. Replace its rules, or delete it to use the built-in policy.
+- **Duplicate** now checks the `replicate` ability. Policies generated by Filament Shield define `replicate` and usually grant it only to admins; grant it to the roles that should copy reports.
+
+### 4. Polymorphic relationships must declare their targets
+
+A saved column or filter that follows a `MorphTo` relation through a specific type (`commentable@App\Models\Post`) now only works when the model declares that target with the `HasDataLensMorphTargets` trait. Undeclared targets return no rows (filters) or empty cells (columns).
+
+### 5. Export pipeline
+
+If you extend the export jobs, read **Upgrading: export pipeline** in the CHANGELOG: `MergeExportChunksJob` is removed and several job and writer signatures changed. Everyone should:
+
+- Schedule `Schedule::command('data-lens:prune-exports')->daily();`
+- Set the export queue's `retry_after` (Redis, database) or visibility timeout (SQS) above 3600 seconds.
+- Delete `exports.parallel_enabled`, `exports.parallel_threshold` and `DATA_LENS_PARALLEL_EXPORTS` from a published config.
+
+### 6. New settings worth reviewing
+
+| Setting                                | Default           | Why                                                                                                                                                                                          |
+| -------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scheduling.allowed_recipient_domains` | `[]` (any domain) | Restrict who scheduled reports can be emailed to                                                                                                                                             |
+| `api.rate_limit_per_minute`            | `120`             | Per client IP and report; `0` turns it off                                                                                                                                                   |
+| `api.allow_query_string_api_key`       | `true`            | Set `false` once integrations send the `X-API-Key` header                                                                                                                                    |
+| `cache.summary_per_user`               | `false`           | Cached summaries are keyed by each viewer's query, so a scope that narrows rows per user is respected automatically. Set `true` only if you narrow rows per user in PHP after the query runs |
+
+A published `config/data-lens.php` keeps its own values: copy in any new key you want to change.
+
+## Checking for Schema Drift
+
+`data-lens:check` compares your live database schema against what the installed package version expects, and exits non-zero if columns or tables are missing. Wire it into CI or a deploy health check to catch a skipped migration before it reaches production:
+
+```bash
+php artisan data-lens:check
+```
+
+`php artisan about` also reports Data Lens schema status.
+
+## Release Notes
+
+See the [CHANGELOG](https://github.com/Padmission/data-lens/blob/4.x/CHANGELOG.md){rel="&#x22;nofollow&#x22;"} for the full history of changes, including any version-specific upgrade notes called out under individual releases.
+
+
+# Configuration
+
+## Overview
+
+Data Lens uses a two-tier configuration system:
+
+### 1. Per-Panel Settings (Plugin Methods)
+
+Configure these independently for each Filament panel:
+
+```php
+DataLensPlugin::make()
+    ->slug('reports')                    // Navigation
+    ->navigationLabel('Reports')
+    ->apiEnabled()                        // Features
+    ->exportFormats(['csv', 'xlsx'])
+    ->schedulingEnabled()
+    ->modelDirectories(['app/Models'])   // Model discovery
+```
+
+### 2. Global Settings (Config File)
+
+Publish and configure system-wide settings:
+
+```bash
+php artisan vendor:publish --tag="data-lens-config"
+```
+
+This creates `config/data-lens.php` for:
+
+- Security (model/relationship/column access control, IP whitelisting)
+- Performance (cache, queue settings)
+- Infrastructure (email, storage)
+- Multi-tenancy
+- The reporting database connection (`db_connection`)
+
+Report queries can be sent to a read replica. See [Database connections](https://padmission.github.io/data-lens/essentials/database-connections).
+
+## Multi-Tenancy Configuration
+
+> **For comprehensive multi-tenant setup guidance, see the [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) guide**
+
+### Basic Tenant Settings
+
+```php
+'tenant_aware' => false, // Enable for multi-tenant applications
+'tenant_context' => [
+    'key' => 'tenant_id', // Key used in execution context
+    'allow_without_tenant' => null, // Callable returning true where reporting across tenants is allowed
+],
+```
+
+With `tenant_aware` on, a report on a tenant-owned table throws when no tenant resolves. See [When No Tenant Resolves](https://padmission.github.io/data-lens/essentials/multi-tenancy#when-no-tenant-resolves).
+
+**Important**: Enable `tenant_aware` **before** running migrations to ensure proper foreign key setup.
+
+### Tenant Foreign Key
+
+```php
+'column_names' => [
+    'tenant_foreign_key' => 'tenant_id', // Customize if needed
+],
+```
+
+See the [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) guide for step-by-step configuration, tenant resolution strategies, and troubleshooting.
+
+## Data Access Control
+
+Control which models, relationships, and columns are accessible in reports — both globally (config file) and per panel (plugin methods).
+
+### Global (Config File)
+
+```php
+// In config/data-lens.php
+
+// If 'included_*' is non-empty, ONLY those items are available.
+// 'excluded_*' is then applied on top to remove items.
+// Empty 'included_*' arrays mean all items are available (default).
+'included_models' => [
+    // App\Models\User::class,
+],
+
+'excluded_models' => [
+    // App\Models\AdminUser::class,
+],
+
+// Data Lens's own models (reports, schedules, summaries and the like, and your
+// subclasses of them) are always excluded, whatever these lists say.
+
+'included_relationships' => [
+    // 'user',
+],
+
+'excluded_relationships' => [
+    // 'adminNotes',
+],
+
+'included_columns' => [
+    'global' => [
+        // 'id',
+        // 'name',
+    ],
+    'models' => [
+        // App\Models\User::class => ['id', 'name', 'email'],
+    ],
+],
+
+'excluded_columns' => [
+    'global' => [
+        'password',
+        'remember_token',
+        'two_factor_secret',
+        'api_token',
+    ],
+    'models' => [
+        // App\Models\User::class => ['social_security_number'],
+    ],
+],
+```
+
+### Per-Panel
+
+The same controls are available as fluent plugin methods, scoped to a single panel:
+
+```php
+DataLensPlugin::make()
+    ->includeModel(\App\Models\Customer::class)
+    ->includeModels([\App\Models\Order::class, \App\Models\Product::class])
+    ->excludeModel(\App\Models\AdminUser::class)
+    ->excludeModels([\App\Models\SystemConfig::class])
+    ->includeRelationship('orders')
+    ->excludeRelationship('adminNotes')
+    ->includeColumn('email', \App\Models\User::class)
+    ->excludeColumn('social_security_number', \App\Models\User::class)
+```
+
+## Report Abilities
+
+Data Lens checks `manageSchedules`, `manageApi`, `createSummary`, `share` and `export` on a report the same way. The first answer decides, whether it allows or denies:
+
+1. The ability itself, asked in Laravel's order: a `Gate::before()` hook, then a method with that name on your report policy or a `Gate::define()` ability, then a plugin callback (`DataLensPlugin::make()->authorizeUsing('manageApi', fn ($user, $report): bool => ...)`). A callback that returns `null` does not answer.
+2. The broader abilities in the table below, each asked the same way, in order, except that a `Gate::define()` ability is skipped: a global `update` or `view` gate is usually about your own models. To grant one of these abilities with a gate, define it by its own name, such as `manageSchedules`. With the default policy these are its own `schedule`, `update` and `view` methods.
+3. Your `Gate::after()` hooks, for the ability itself. As in Laravel, they only answer what nothing else did. With the default policy, which defines `schedule`, `update` and `view`, a hook such as `fn ($user) => $user->isSuperAdmin()` therefore can't take these abilities away from a report's creator. Under a policy that defines none of the fallbacks, a hook that returns `false` still answers before step 4, so return `null` from it for users it doesn't decide.
+4. When nothing answers, only the report's creator may manage it. `export` is allowed, since the user has already passed `view`.
+
+Every other report ability (`view`, `replicate`, `useAggregation` and the rest), and the schedule model's own abilities, never let a `Gate::after()` hook deny them: a `Gate::before()` hook, a policy method, a gate or a plugin callback decides, and when none answers they behave as in 3.x (`view` falls back to the report's own access check, the rest are allowed). An after hook that returns `true` can still grant `view`. A boolean after hook such as `fn ($user) => $user->isSuperAdmin()` therefore never locks a non-admin out of their own reports.
+
+| Ability           | Then asked as             | Default answer                 |
+| ----------------- | ------------------------- | ------------------------------ |
+| `manageSchedules` | `schedule`, then `update` | The report's creator           |
+| `manageApi`       | `update`                  | The report's creator           |
+| `createSummary`   | `update`                  | The report's creator           |
+| `share`           | `update`                  | The report's creator           |
+| `export`          | `view`                    | Anyone who can view the report |
+
+None of these can be granted to a user who cannot `view` the report.
+
+## API Configuration
+
+### Per-Panel API Settings
+
+```php
+// Enable/disable API per panel
+DataLensPlugin::make()
+    ->apiEnabled()  // Enable API for this panel
+```
+
+### Global API Settings
+
+```php
+// In config/data-lens.php
+'api' => [
+    'enabled' => env('DATA_LENS_API_ENABLED', true),
+    'path' => env('DATA_LENS_API_PATH', 'api/data-lens/reports'),
+    'middleware' => [DataLensApiAuth::class],  // Default middleware
+    'hide_auth_ui' => env('DATA_LENS_HIDE_AUTH_UI', false),  // Hide auth UI in admin panel
+    'allow_query_string_api_key' => env('DATA_LENS_API_ALLOW_QUERY_STRING_KEY', true),  // Accept deprecated ?api_key=
+    'ip_whitelist' => [],  // Array of IPs or CIDR ranges, null/[] = allow all
+    'rate_limit_per_minute' => env('DATA_LENS_API_RATE_LIMIT', 120),  // 0 = no limit
+],
+```
+
+**IP Whitelist Behavior:**
+
+- `null` or `[]` - Allow all IPs (no restrictions)
+- Array with IPs - Only listed IPs can access
+
+**Rate Limit Behavior:**
+
+- Each client IP may make `rate_limit_per_minute` requests a minute to each report. Successful and refused requests both count.
+- Past the limit the API answers `429` with a `Retry-After` header.
+- `DATA_LENS_API_RATE_LIMIT` only applies when the `api` block of your published `config/data-lens.php` contains `rate_limit_per_minute`. A published `api` block without that key replaces the package's whole `api` block, so the limit stays at 120 and the variable is ignored. To use the variable, add this line to the `api` block, then set it to the limit you want, or to `0` to turn the limit off:
+  ```php
+  'rate_limit_per_minute' => env('DATA_LENS_API_RATE_LIMIT', 120),
+  ```
+- Behind a load balancer, trust its proxy so the limit sees each client's IP rather than the balancer's.
+
+### Authentication
+
+Send API keys in the `X-API-Key` header:
+
+```bash
+curl -H "X-API-Key: YOUR_KEY" "https://example.com/api/data-lens/reports/{uuid}/data"
+```
+
+The `?api_key=` query parameter is still accepted for backward compatibility but is deprecated. URLs are routinely written to web server, proxy, and log-aggregation logs, so a key in the query string can be read by anyone with access to those logs. Move existing integrations to the header.
+
+Once your integrations send the header, stop accepting query-string keys:
+
+```bash
+DATA_LENS_API_ALLOW_QUERY_STRING_KEY=false
+```
+
+With this set, a request that sends its key only as `?api_key=` is treated as having no key and returns 401.
+
+### Per-Panel API Routing
+
+Customize API paths and authentication per panel for enterprise deployments:
+
+```php
+// Custom API path
+DataLensPlugin::make()
+    ->apiPath('system/api/reports')
+
+// Custom middleware stack
+DataLensPlugin::make()
+    ->apiMiddleware([
+        'enterprise.auth',
+        'throttle:api',
+    ])
+
+// Hide authentication UI (when managed externally)
+DataLensPlugin::make()
+    ->hideAuthenticationUI()
+
+// Disable API routes entirely
+DataLensPlugin::make()
+    ->disableApiRoutes()
+```
+
+**Enterprise Example:**
+
+```php
+// Admin panel with custom enterprise auth
+Panel::make()
+    ->id('admin')
+    ->plugin(
+        DataLensPlugin::make()
+            ->apiPath('api/internal/reports')
+            ->apiMiddleware(['enterprise.oauth', 'enterprise.audit'])
+            ->hideAuthenticationUI()
+    );
+
+// Public panel with standard auth
+Panel::make()
+    ->id('public')
+    ->plugin(
+        DataLensPlugin::make()
+            ->apiPath('api/public/reports')
+            ->apiMiddleware(['throttle:10,1'])
+    );
+```
+
+## Resource Slug Configuration
+
+Each panel can have its own slug:
+
+```php
+DataLensPlugin::make()
+    ->slug('admin-reports')  // Admin panel uses /admin-reports
+
+// Another panel
+DataLensPlugin::make()
+    ->slug('my-reports')     // User panel uses /my-reports
+```
+
+## User Model Configuration
+
+```php
+'user_model' => App\Models\User::class,
+```
+
+## Feature Toggles
+
+```php
+// In config/data-lens.php
+'features' => [
+    'aggregation' => [
+        'columns_enabled' => true,  // Enable/disable aggregate columns
+        'filters_enabled' => true,  // Enable/disable aggregate filters
+    ],
+
+    'report_info_section_visible' => false, // Show the report info section on view pages
+
+    'filter_builder' => [
+        'style' => 'outline',     // 'outline' (sentences + editor) or 'classic' (filter-group repeater)
+        'count_matches' => true,  // Show the "Count matches" button in the outline builder
+    ],
+],
+```
+
+Both filter builders edit the same stored filters, so you can switch between them at any time. "Count matches" runs a `COUNT` query with the unsaved filters only when the button is clicked.
+
+The aggregation toggles are also available per panel:
+
+```php
+DataLensPlugin::make()
+    ->aggregateColumnsEnabled(true)
+    ->aggregateFiltersEnabled(true)
+```
+
+## Report Sharing Configuration
+
+Share reports with other users in your application. When a report is shared, users receive both in-app and email notifications.
+
+### Basic Sharing
+
+```php
+// In config/data-lens.php
+'features' => [
+    'sharing' => [
+        'user_sharing_enabled' => true,
+
+        'user_selection' => [
+            'filter_query' => null,
+            'display_formatter' => null,
+            'searchable_columns' => ['name', 'email'],
+            'skip_auto_tenant_scope' => false,
+        ],
+
+        'notifications' => [
+            'database' => true,
+            'email' => true,
+        ],
+    ],
+],
+```
+
+### Custom User Filtering
+
+Filter which users appear in the sharing dropdown. Use a class for `config:cache` compatibility:
+
+```php
+// app/DataLens/ActiveUserFilter.php
+namespace App\DataLens;
+
+use Illuminate\Database\Eloquent\Builder;
+use Padmission\DataLens\Contracts\UserFilterContract;
+use Padmission\DataLens\Models\CustomReport;
+
+class ActiveUserFilter implements UserFilterContract
+{
+    public function __invoke(Builder $query, ?CustomReport $report): Builder
+    {
+        return $query->where('is_active', true);
+    }
+}
+
+// In config/data-lens.php
+'filter_query' => \App\DataLens\ActiveUserFilter::class,
+```
+
+The same filter also narrows who is notified when a report is shared with the whole tenant. Notifications still go only to users whose own tenant column (`column_names.tenant_foreign_key`) matches the report's tenant, so this applies when the user table has that column; the pivot-table recipe below scopes the picker only.
+
+### Custom User Display
+
+Customize how users appear in the dropdown:
+
+```php
+// app/DataLens/UserDisplayFormatter.php
+namespace App\DataLens;
+
+use Illuminate\Database\Eloquent\Model;
+use Padmission\DataLens\Contracts\UserDisplayFormatterContract;
+
+class UserDisplayFormatter implements UserDisplayFormatterContract
+{
+    public function __invoke(Model $user): string
+    {
+        return "{$user->name} ({$user->department}) - {$user->email}";
+    }
+}
+
+// In config/data-lens.php
+'display_formatter' => \App\DataLens\UserDisplayFormatter::class,
+```
+
+### Pivot Table Tenant Relationships
+
+When users relate to tenants via a pivot table (not a direct foreign key), set `skip_auto_tenant_scope` to `true` and handle tenant filtering in your `filter_query`:
+
+```php
+// app/DataLens/TeamUserFilter.php
+namespace App\DataLens;
+
+use Filament\Facades\Filament;
+use Illuminate\Database\Eloquent\Builder;
+use Padmission\DataLens\Contracts\UserFilterContract;
+use Padmission\DataLens\Models\CustomReport;
+
+class TeamUserFilter implements UserFilterContract
+{
+    public function __invoke(Builder $query, ?CustomReport $report): Builder
+    {
+        $tenantId = Filament::getTenant()?->id;
+
+        if ($tenantId) {
+            $query->whereHas('teams', fn ($q) => $q->where('teams.id', $tenantId));
+        }
+
+        return $query;
+    }
+}
+
+// In config/data-lens.php
+'user_selection' => [
+    'filter_query' => \App\DataLens\TeamUserFilter::class,
+    'skip_auto_tenant_scope' => true,
+],
+```
+
+### Notification Channels
+
+Control how users are notified when reports are shared:
+
+```php
+'notifications' => [
+    'database' => true,  // In-app notifications
+    'email' => true,     // Email notifications
+],
+```
+
+## Model Directories Configuration
+
+**Type: Per-Panel Setting**
+
+Configure multiple model directories independently for each panel:
+
+```php
+// AdminPanelProvider.php
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugins([
+            DataLensPlugin::make()
+                ->modelDirectories([
+                    'app/Models',
+                    'app/Admin/Models',
+                ]),
+        ]);
+}
+
+// UserPanelProvider.php
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugins([
+            DataLensPlugin::make()
+                ->modelDirectories([
+                    'app/Models',
+                    'app/User/Models',
+                ]),
+        ]);
+}
+```
+
+## Third-Party Integrations
+
+```php
+'integrations' => [
+    'custom_fields' => false,    // Relaticle Custom Fields package
+    'advanced_tables' => false,  // Advanced Tables package
+],
+```
+
+## Relationship Configuration
+
+### Eligible Relationships
+
+```php
+'eligible_relationships' => [
+    BelongsTo::class,
+    HasOne::class,
+    HasOneThrough::class,
+    MorphOne::class,
+    MorphTo::class,
+    HasMany::class,
+    HasManyThrough::class,
+    BelongsToMany::class,
+],
+```
+
+### Custom Relation Classes
+
+Data Lens matches a relationship by its exact class, so a relation that extends one of the Eloquent types (for example a custom `HasMany` subclass) is hidden from the column and filter pickers. Map it to the type it behaves as:
+
+```php
+'relationship_type_aliases' => [
+    App\Models\Relations\ActiveUsers::class => HasMany::class,
+],
+```
+
+The relation must extend the type it is mapped to; an alias to any other type is ignored and the relation stays hidden. Without an alias, saved columns that already use the relation still display and still open for editing; only the pickers hide it. It must also eager load, lazy load and run in `whereHas`/`withCount` subqueries like that type. Relationship types and relationship lists are cached (`cache.ttl.relationship_type` and `cache.ttl.model_relationships`), so a new alias shows up once both expire, or right away after `php artisan data-lens:clear-cache`.
+
+### Exclusions
+
+```php
+'excluded_relationships' => [
+    // 'tenant', // Add relationship names to exclude
+],
+
+'excluded_models' => [
+    // \App\Models\Tenant::class,
+],
+```
+
+## Export Configuration
+
+### Per-Panel Export Settings
+
+```php
+// Configure via plugin methods
+DataLensPlugin::make()
+    ->exportsEnabled()              // Enable/disable exports
+    ->exportFormats(['csv', 'xlsx']) // Available formats
+    ->defaultExportFormat('xlsx')    // Default format
+    ->useTimestampsInFilename(false) // Timestamps in filenames
+```
+
+### Global Export Settings
+
+```php
+// In config/data-lens.php
+'exports' => [
+    'enabled' => true,
+    'formats' => ['csv', 'xlsx'],
+    'default_format' => 'csv',
+    'chunk_size' => 2000,                          // Rows processed per chunk
+    'should_queue' => true,                        // Queue large exports
+    'queue' => env('DATA_LENS_QUEUE'),
+    'chunk_rows' => 25000,                         // Rows per id-range part
+    'xlsx_max_rows' => 250000,                     // Larger XLSX requests are refused
+    'queue_connection' => env('DATA_LENS_QUEUE_CONNECTION'),
+    'prune_after_days' => 30,                      // data-lens:prune-exports deletes older finished exports and their files
+    'stale_after_minutes' => 360,                  // An active export with no progress this long is marked failed
+],
+```
+
+> Exports always stream row-by-row (cursor-based, via `spatie/simple-excel`) rather than loading the full result set into memory.
+
+### Filename Templates
+
+```php
+'filename_templates' => [
+    // Manual exports: {report_name}, {report_id}, {date}, {time}
+    'exports' => 'report_{report_name}_{date}',
+    
+    // Scheduled: {report_name}, {report_id}, {date}, {time}, {schedule_name}, {schedule_id}
+    'scheduling' => 'scheduled_{report_name}_{date}',
+],
+```
+
+## Scheduling Configuration
+
+### Per-Panel Scheduling
+
+```php
+// Enable/disable scheduling per panel
+DataLensPlugin::make()
+    ->schedulingEnabled()  // Enable for this panel
+```
+
+### Global Scheduling Settings
+
+```php
+// In config/data-lens.php - all settings are global
+'scheduling' => [
+    'enabled' => false,
+    'from_email' => env('MAIL_FROM_ADDRESS'),
+    'from_name' => env('MAIL_FROM_NAME'),
+    'queue' => env('DATA_LENS_QUEUE'),
+
+    'max_attachment_size' => 1024, // KB — larger reports fall back to a download link
+    'download_link_expiry_days' => 7,
+    'max_recipients_per_schedule' => 50,
+    'history_retention_days' => 30,
+],
+```
+
+### Scheduled Report Job Architecture
+
+Scheduled reports use a job chain for reliable processing:
+
+1. **`GenerateAndSendReportJob`**: Entry point that validates the schedule and dispatches the chain
+2. **`GenerateScheduledExportJob`**: Generates the export file via the streaming export writer
+3. **`SendScheduledReportEmailsJob`**: Sends emails to all recipients (or a download link, once the file exceeds `max_attachment_size`)
+
+Each job updates the schedule history status as it progresses:
+
+- `pending` → `processing` → `generated` → `sending` → `success`
+- On failure: status becomes `failed` with error details stored
+
+### Custom Job Classes
+
+Override the default job classes for custom behavior:
+
+```php
+use Padmission\DataLens\DataLens;
+
+// In AppServiceProvider boot method
+DataLens::useStreamingExportJobClass(CustomStreamingExportJob::class);
+DataLens::useExportRangeJobClass(CustomExportRangeJob::class);
+DataLens::useMergeExportPartsJobClass(CustomMergeExportPartsJob::class);
+DataLens::useNotifyExportCompleteJobClass(CustomNotifyExportCompleteJob::class);
+DataLens::useNotifyExportFailedJobClass(CustomNotifyExportFailedJob::class);
+```
+
+Extend the shipped class and keep its constructor, because Data Lens builds each job with these arguments:
+
+- `StreamingExportJob(DataLensExport $export)`: exports a table without a usable primary key in one job.
+- `ExportRangeJob(DataLensExport $export, int|string $fromId, int|string $toId, int $partIndex)`: writes one primary key range to its part file.
+- `MergeExportPartsJob(DataLensExport $export, int $partsCount)`: joins the parts into the final file once every part is written.
+
+A subclass written for an earlier version of `StreamingExportJob`, or for the removed `MergeExportChunksJob`, needs updating. See the 3.x upgrade notes in the changelog.
+
+## Column Security
+
+### Excluded Columns
+
+```php
+'excluded_columns' => [
+    'global' => [
+        'password',
+        'remember_token',
+        'two_factor_secret',
+        'api_token',
+    ],
+    'models' => [
+        // \App\Models\User::class => ['social_security_number'],
+    ],
+],
+```
+
+### Auto-Detection Command
+
+```bash
+# Scan all models for sensitive columns
+php artisan data-lens:suggest-excluded-columns
+
+# Get copy-pastable config
+php artisan data-lens:suggest-excluded-columns --format=config
+
+# Check specific model
+php artisan data-lens:suggest-excluded-columns --model="App\Models\User"
+```
+
+## Column Type Detection
+
+```php
+'column_type_detection' => [
+    'money_field_patterns' => [
+        'price', 'cost', 'amount', 'total', 'subtotal', 'fee',
+        'charge', 'payment', 'salary', 'wage', 'revenue',
+        'profit', 'expense', 'balance', 'deposit', 'refund',
+    ],
+    'boolean_field_patterns' => [
+        'is_', 'has_', 'can_', 'should_', 'active', 'enabled',
+    ],
+],
+```
+
+## Cache Configuration
+
+```php
+'cache' => [
+    'enabled' => true,
+    'force_in_local' => false,  // Cache is off in the `local` environment unless this is true
+    'prefix' => 'data_lens',
+
+    'summary_data_enabled' => true,  // Cache summary results
+
+    // Cached summary results are keyed by the query each viewer runs, with
+    // your global scopes applied (on the report's model and on related models
+    // the summary loads), plus the timezone and locale. Viewers who see the
+    // same rows share one result; viewers a scope narrows differently get
+    // their own. Set to true only if you narrow rows per user in PHP after
+    // the query runs: each viewer then gets their own result.
+    'summary_per_user' => false,
+
+    'ttl' => [
+        'model_fields' => 21600,          // 6 hours
+        'model_relationships' => 21600,   // 6 hours
+        'relationship_type' => 21600,     // 6 hours
+        'summary_data' => 7200,           // 2 hours
+        'report_data' => 3600,            // 1 hour
+    ],
+
+    // Performance optimization settings
+    'lazy_collection_threshold' => 10000, // Use lazy collections above this record count
+    'chunk_size' => 1000,                 // Chunk size for large dataset processing
+
+    // Optional: custom tenant resolver for cache key isolation (see Multi-Tenancy guide).
+    // Must be a serializable callable — a closure breaks `php artisan config:cache`.
+    // 'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+],
+```
+
+### Cache Management
+
+```bash
+# Clear all Data Lens cache
+php artisan data-lens:clear-cache
+
+# Clear specific cache type
+php artisan data-lens:clear-cache --type=model_fields
+
+# Skip confirmation
+php artisan data-lens:clear-cache --force
+```
+
+## Through Relationships
+
+Tuning for `HasOneThrough` / `HasManyThrough` traversal:
+
+```php
+'through_relationships' => [
+    'max_depth' => 3,          // Maximum chain depth considered when resolving through relationships
+    'optimize_queries' => true, // Enable query optimizations for through relationships
+    'cache_ttl' => 43200,       // 12 hours — cache duration for through-relationship metadata
+],
+```
+
+## Database Tables
+
+```php
+'table_names' => [
+    'custom_reports' => 'custom_reports',
+    'custom_report_user' => 'custom_report_user',
+    'custom_report_schedules' => 'custom_report_schedules',
+    'custom_report_schedule_history' => 'custom_report_schedule_history',
+    'custom_report_schedule_recipients' => 'custom_report_schedule_recipients',
+    'custom_report_summaries' => 'custom_report_summaries',
+    'custom_report_revisions' => 'custom_report_revisions',
+],
+```
+
+## Storage Configuration
+
+```php
+'storage_disk' => env('FILAMENT_FILESYSTEM_DISK', 'local'),
+```
+
+## Timezone Configuration
+
+```php
+'timezone' => [
+    'default' => env('DATA_LENS_TIMEZONE', 'UTC'),
+],
+```
+
+### Custom Timezone Resolver
+
+```php
+use Padmission\DataLens\DataLens;
+
+// In AppServiceProvider boot method
+DataLens::setTimezoneResolver(function () {
+    return tenant()?->timezone ?? config('app.timezone');
+});
+```
+
+## Date & Time Formatting
+
+```php
+'date_formatting' => [
+    'default_date_format' => 'Y-m-d',
+    'default_datetime_format' => 'Y-m-d H:i:s',
+    'default_time_format' => 'H:i:s',
+    'use_locale_formatting' => false,
+    'locale' => env('APP_LOCALE', 'en'),
+],
+```
+
+## Currency Configuration
+
+```php
+'currency' => [
+    'default' => env('DATA_LENS_DEFAULT_CURRENCY', 'USD'),
+],
+```
+
+A custom currency resolver can be registered the same way as the timezone resolver:
+
+```php
+use Padmission\DataLens\DataLens;
+
+DataLens::setCurrencyResolver(function () {
+    return tenant()?->currency ?? config('data-lens.currency.default');
+});
+```
+
+## Custom Mailable Classes
+
+```php
+'mailable_classes' => [
+    'report_email' => Padmission\DataLens\Mail\ReportEmail::class,
+],
+```
+
+## Programmatic Configuration
+
+### Custom Models
+
+```php
+use App\Models\CustomReport;
+use App\Models\Tenant;
+use Padmission\DataLens\DataLens;
+
+// In AppServiceProvider boot method
+DataLens::useCustomReportModel(CustomReport::class);
+DataLens::useTenantModel(Tenant::class);
+```
+
+### Table Configuration
+
+```php
+use Filament\Tables\Table;
+use Padmission\DataLens\DataLens;
+
+DataLens::configureTableUsing(function (Table $table) {
+    return $table
+        ->paginated([10, 25, 50, 100])
+        ->striped();
+});
+```
+
+
+# Multi-Tenancy
+
+## Overview
+
+Data Lens provides comprehensive multi-tenant support with automatic data isolation, cache management, and tenant-aware scheduling. This guide walks you through setting up multi-tenancy from scratch with proper configuration order and best practices.
+
+### What Multi-Tenancy Provides
+
+- **Data Isolation**: Automatic query scoping to current tenant
+- **Cache Isolation**: Separate cache namespaces per tenant
+- **Job Context**: Tenant awareness in queued operations
+- **Export Security**: Reports only contain tenant-specific data
+- **Email Scheduling**: Tenant context preserved in scheduled reports
+
+## Prerequisites Checklist
+
+Before beginning multi-tenant setup:
+
+- **Plan your tenant model** - Decide what represents a "tenant" (Team, Organization, Company)
+- **Choose tenant key name** - Default is `tenant_id`, but you can customize (e.g., `team_id`, `company_id`)
+- **Database not migrated yet** - Multi-tenant config must be enabled BEFORE running migrations
+- **Understand resolution strategy** - How will Data Lens identify the current tenant?
+
+## Step-by-Step Setup
+
+### Step 1: Configure Tenant Awareness (BEFORE Migrations)
+
+**⚠️ CRITICAL:** This must be done before running `php artisan migrate`
+
+Publish and edit the Data Lens configuration:
+
+```bash
+php artisan vendor:publish --tag="data-lens-config"
+```
+
+Edit `config/data-lens.php`:
+
+```php
+'tenant_aware' => true, // Enable multi-tenant mode
+
+'tenant_context' => [
+    'key' => 'team_id', // Context key for queued jobs
+],
+
+'column_names' => [
+    'tenant_foreign_key' => 'team_id', // Database column name
+],
+```
+
+**Why this order matters:** When `tenant_aware = true`, migrations automatically add the tenant foreign key to all Data Lens tables.
+
+### Step 2: Set Up Your Tenant Model
+
+Your tenant model should implement the `HasCurrentTenantLabel` interface if using Filament's tenancy:
+
+```php
+<?php
+
+namespace App\Models;
+
+use Filament\Models\Contracts\HasCurrentTenantLabel;
+use Illuminate\Database\Eloquent\Model;
+
+class Team extends Model implements HasCurrentTenantLabel
+{
+    public function getCurrentTenantLabel(): string
+    {
+        return $this->name;
+    }
+    
+    // Add any tenant-specific methods
+    public function timezone(): string
+    {
+        return $this->attributes['timezone'] ?? config('app.timezone');
+    }
+}
+```
+
+### Step 3: Configure Tenant Model in Data Lens
+
+Register your tenant model in `AppServiceProvider`:
+
+```php
+<?php
+
+namespace App\Providers;
+
+use Illuminate\Support\ServiceProvider;
+use Padmission\DataLens\DataLens;
+use App\Models\Team;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        // Register tenant model with Data Lens
+        DataLens::useTenantModel(Team::class);
+        
+        // Optional: Custom timezone resolver
+        DataLens::setTimezoneResolver(function () {
+            $tenant = filament()->getTenant(); // or tenant() helper
+            return $tenant?->timezone() ?? config('app.timezone');
+        });
+    }
+}
+```
+
+### Step 4: Run Migrations
+
+Now it's safe to run migrations with tenant support:
+
+```bash
+# Publish migrations first if not using installer
+php artisan vendor:publish --tag="data-lens-migrations"
+
+# Run migrations - will include tenant foreign keys
+php artisan migrate
+```
+
+**Database tables created:**
+
+- `custom_reports` (with `team_id` foreign key)
+- `custom_report_schedules` (with `team_id` foreign key)
+- `custom_report_schedule_history` (with `team_id` foreign key)
+- `custom_report_schedule_recipients` (with `team_id` foreign key)
+- `custom_report_user` (with `team_id` foreign key)
+
+### Step 5: Configure Your Application Models for Tenancy
+
+Ensure your application models are tenant-aware. If using the demo pattern:
+
+```php
+<?php
+
+namespace App\Models\Shop;
+
+use App\Models\Concerns\BelongsToTeam;
+use Illuminate\Database\Eloquent\Model;
+
+class Product extends Model
+{
+    use BelongsToTeam; // Applies global scope for automatic tenant filtering
+    
+    // Your model implementation
+}
+```
+
+The `BelongsToTeam` trait typically adds:
+
+```php
+trait BelongsToTeam
+{
+    protected static function bootBelongsToTeam(): void
+    {
+        static::addGlobalScope(new TeamScope);
+    }
+    
+    public function team(): BelongsTo
+    {
+        return $this->belongsTo(Team::class);
+    }
+}
+```
+
+## Tenant Resolution Strategies
+
+Data Lens resolves the current tenant using multiple strategies in priority order:
+
+### 1. Custom Resolver (Highest Priority)
+
+For complex tenant resolution logic:
+
+Put the logic in a class with a static method, then reference it as an array
+callable. Do not use a closure here: `php artisan config:cache` serialises the
+config to a PHP file, closures cannot be exported, and the cached config then
+fails to load.
+
+```php
+// app/Support/TenantResolver.php
+namespace App\Support;
+
+use App\Models\Team;
+
+class TenantResolver
+{
+    public static function resolve(): int|string|null
+    {
+        return auth()->user()?->team_id
+            ?? request()->route('tenant_id')
+            ?? session('current_tenant_id')
+            ?? self::fromSubdomain();
+    }
+
+    private static function fromSubdomain(): int|string|null
+    {
+        if (! preg_match('/^([^.]+)\./', request()->getHost(), $matches)) {
+            return null;
+        }
+
+        return Team::where('subdomain', $matches[1])->value('id');
+    }
+}
+```
+
+Host-derived tenant IDs (`request()->getHost()`, route parameters, subdomains)
+must only run behind Laravel's `TrustHosts` middleware (or equivalent host
+validation). The resolved id still has to be authorized against the
+authenticated user — an untrusted `Host` header is not proof of tenancy.
+
+```php
+// config/data-lens.php
+'cache' => [
+    'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+],
+```
+
+Each strategy is only consulted when the previous one returns `null`, so the
+fallback order above is the order they are actually tried.
+
+### 2. Laravel Context (Queued Jobs)
+
+Automatically handled for background jobs:
+
+```php
+// In your job
+use Illuminate\Support\Facades\Context;
+
+$tenantKey = config('data-lens.tenant_context.key', 'tenant_id');
+$tenantId = Context::get($tenantKey);
+```
+
+### 3. Filament Tenant System
+
+If using Filament's built-in tenancy:
+
+```php
+// Automatically resolved from:
+filament()->getTenant()?->getKey()
+```
+
+### 4. Popular Package Auto-Detection
+
+Automatically detects:
+
+- **Spatie Laravel Multitenancy**: `tenant()`
+- **Tenancy for Laravel**: `tenant('id')`
+
+### When No Tenant Resolves
+
+With `tenant_aware` on, every report query on a table that has the tenant column is limited to the resolved tenant. When none of the strategies above returns a tenant, the query throws `Padmission\DataLens\Exceptions\MissingTenantException` ("Tenant awareness is enabled but no tenant is resolvable") instead of returning every tenant's rows. This applies to the Results tab, summaries (cached ones too), summary and dashboard widgets, the reports API and aggregate filters; the filter builder's **Count matches** and the Summaries table say no tenant is selected. A query that touches no table with the tenant column needs no tenant, but an aggregate filter on a related table that has one still needs it. Data Lens adds its own tenant filter only to the report's base table and to aggregate filter joins. Relationship columns, relationship filters, calculated and aggregate columns, and filter value suggestions rely on your models' own tenant scopes, so give tenant-owned models a global scope.
+
+A context that reports across tenants on purpose, such as an admin panel that clears the tenant, allows it with a callable:
+
+```php
+// config/data-lens.php
+'tenant_context' => [
+    'key' => 'tenant_id',
+    'allow_without_tenant' => [\App\Support\AdminReporting::class, 'acrossTenants'],
+],
+```
+
+```php
+namespace App\Support;
+
+use Illuminate\Support\Facades\Context;
+
+class AdminReporting
+{
+    public static function acrossTenants(): bool
+    {
+        return Context::get('admin_reporting') === true;
+    }
+}
+```
+
+Data Lens asks the callable for each query, and only when no tenant resolves, so it never widens a query that has a tenant. Only a return value of `true` allows the query. Use the `[Class::class, 'method']` form so `php artisan config:cache` can store it.
+
+## Tenant-Shared Reports
+
+By default, reports are owned by their creator and only visible to that user (plus anyone they explicitly share with via the per-user pivot). For teams that want every report to be visible to every member of a tenant, Data Lens ships an opt-in tenant-sharing layer that lives on top of the multi-tenancy you configured above.
+
+Both modes can be enabled at the same time — visibility combines additively.
+
+### Enable
+
+Two independent feature flags under `features.sharing` in `config/data-lens.php`:
+
+```php
+'features' => [
+    'sharing' => [
+        // Existing per-user sharing — unaffected
+        'user_sharing_enabled' => true,
+
+        // New: expose a per-report "Share with my team" toggle
+        'tenant_sharing_enabled' => true,
+
+        // New: every newly created report is shared with the tenant
+        'auto_share_with_tenant' => false,
+    ],
+],
+```
+
+Both flags require `data-lens.tenant_aware => true` (set in [Step 1](https://padmission.github.io/data-lens/#step-1-configure-tenant-awareness-before-migrations) above). Setting either flag without tenancy enabled logs a boot-time warning and the flags are ignored.
+
+`auto_share_with_tenant => true` implies `tenant_sharing_enabled => true` — you don't need to set both; enabling auto-share is sufficient on its own.
+
+When `auto_share_with_tenant` is on:
+
+- The per-report toggle is hidden in the form.
+- Every new report is created with `shared_with_tenant = true`.
+- The "newly shared" notification is suppressed (otherwise every report creation would notify every tenant member).
+- Existing reports are **not** retroactively shared. See [Backfill](https://padmission.github.io/data-lens/#backfill) below.
+
+### What gets shared
+
+When a report is tenant-shared:
+
+- Every user in the same tenant sees it in their report list, under the **Shared with My Team** tab (see [Finding Shared Reports](https://padmission.github.io/data-lens/usage/reports#finding-shared-reports)).
+- Every user in the tenant can run it and export it. Scheduling it and managing its API access stay with the creator by default.
+- Only the **creator** can edit or delete it by default. This is enforced by the default policy and can be overridden.
+
+### Permissions
+
+Data Lens ships with `Padmission\DataLens\Policies\DefaultCustomReportPolicy`, registered automatically only if your application has not already registered a policy for `CustomReport`. The default rules:
+
+| Action                                  | Default rule                                                        |
+| --------------------------------------- | ------------------------------------------------------------------- |
+| `viewAny`, `create`                     | Always allowed                                                      |
+| `view`                                  | Creator, per-user pivot member, or tenant member of a shared report |
+| `update`, `delete`, `share`, `schedule` | Creator only                                                        |
+| `export`                                | Anyone who can `view` the report                                    |
+| `manageSchedules`                       | Follows `schedule`, then `update` (creator only)                    |
+| `manageApi`, `createSummary`            | Follow `update` (creator only)                                      |
+
+`export`, `manageSchedules`, `manageApi`, `createSummary` and `share` are answered, in order, by a policy method of that name, a `Gate::define()`, or an `authorizeUsing()` callback. When none of them answers, Data Lens asks the abilities in the table instead (`view`, `schedule` or `update`), through your own policy if you registered one. When nothing answers those either, only the report's creator may manage it. None of them can grant these to a user who cannot `view` the report.
+
+Editing or deleting a report's summaries uses the report's `update` ability.
+
+To grant edit or delete to admins or other roles, publish your own `CustomReportPolicy`:
+
+```php
+namespace App\Policies;
+
+use App\Models\User;
+use Padmission\DataLens\Models\CustomReport;
+
+class CustomReportPolicy
+{
+    public function viewAny(User $user): bool
+    {
+        return true;
+    }
+
+    public function view(User $user, CustomReport $report): bool
+    {
+        return $report->isAccessibleBy($user);
+    }
+
+    public function create(User $user): bool
+    {
+        return true;
+    }
+
+    public function update(User $user, CustomReport $report): bool
+    {
+        if ($user->getKey() === $report->creator_id) {
+            return true;
+        }
+
+        return $user->hasPermissionTo('data-lens.reports.edit-any');
+    }
+
+    public function delete(User $user, CustomReport $report): bool
+    {
+        return $user->hasPermissionTo('data-lens.reports.delete-any');
+    }
+
+    public function share(User $user, CustomReport $report): bool
+    {
+        return $this->update($user, $report);
+    }
+
+    public function schedule(User $user, CustomReport $report): bool
+    {
+        return $this->update($user, $report);
+    }
+
+    // Optional: without these, Data Lens falls back to schedule(), then update(), then the creator.
+    public function manageSchedules(User $user, CustomReport $report): bool
+    {
+        return $this->schedule($user, $report);
+    }
+
+    public function manageApi(User $user, CustomReport $report): bool
+    {
+        return $this->update($user, $report);
+    }
+}
+```
+
+Register it in your `AuthServiceProvider`:
+
+```php
+protected $policies = [
+    \Padmission\DataLens\Models\CustomReport::class => \App\Policies\CustomReportPolicy::class,
+];
+```
+
+The example above uses `spatie/laravel-permission`; any permission system works the same way.
+
+### Notifications
+
+When a user turns on the "Share with my team" toggle, whether on a new report or an existing one, the tenant's members are notified, except the report's creator. If you configure a [`filter_query`](https://padmission.github.io/data-lens/essentials/configuration#report-sharing-configuration) for the share picker, only the tenant members it lets through are notified. Default channels: database **on**, email **off**.
+
+A report is announced once. The first notice sent is recorded in `tenant_share_announced_at`, and turning sharing off and on again later does not notify the tenant again. A duplicate starts unannounced.
+
+Configurable under `features.sharing.notifications`:
+
+```php
+'notifications' => [
+    // ... existing user-sharing keys
+
+    'tenant_database' => true,
+    'tenant_email' => false,
+    'tenant_notification_class' => \Padmission\DataLens\Notifications\ReportSharedWithTenantNotification::class,
+],
+```
+
+If both `tenant_database` and `tenant_email` are disabled, the observer short-circuits and never dispatches the queued notification job. Replace `tenant_notification_class` to customize subject, body, or delivery — your class receives the `CustomReport` as a constructor argument.
+
+### Backfill
+
+When you first enable `auto_share_with_tenant`, existing reports remain user-private until someone flips the toggle. To share every existing report in a tenant in one shot:
+
+```php
+$tenantId = $tenant->getKey(); // command argument, tenant lookup, or loop
+$tenantColumn = config('data-lens.column_names.tenant_foreign_key', 'tenant_id');
+
+\Padmission\DataLens\Models\CustomReport::query()
+    ->where($tenantColumn, $tenantId)
+    ->update(['shared_with_tenant' => true]);
+```
+
+Read the column from config rather than hardcoding `tenant_id` — the name is
+configurable via `column_names.tenant_foreign_key`, and the package itself
+resolves it that way.
+
+### Creator deletion
+
+`creator_id` is nullable so reports survive author offboarding. Review any code that accesses `$report->creator->name` for null safety. We recommend nulling `creator_id` in your `User` model's `deleting` event:
+
+```php
+namespace App\Models;
+
+protected static function booted(): void
+{
+    static::deleting(function (User $user): void {
+        \Padmission\DataLens\Models\CustomReport::query()
+            ->where('creator_id', $user->getKey())
+            ->update(['creator_id' => null]);
+    });
+}
+```
+
+A report with a null `creator_id` is still accessible to every tenant member if `shared_with_tenant = true`. If it is not shared, only an admin (via your policy override) can act on it.
+
+## Testing Your Setup
+
+### Test 1: Verify Database Schema
+
+Check that tenant foreign keys were added:
+
+```sql
+-- Should show team_id column
+DESCRIBE custom_reports;
+DESCRIBE custom_report_schedules;
+```
+
+### Test 2: Test Tenant Resolution
+
+Create a simple test command or tinker session:
+
+```php
+// In php artisan tinker
+use Padmission\DataLens\Support\TenantResolver;
+
+// Test current tenant resolution
+dd(TenantResolver::getTenantId()); // Should return your expected tenant ID
+```
+
+### Test 3: Cache Isolation
+
+`CacheManager` automatically appends a `tenant_{id}` segment to every cache key and tag when `tenant_aware` is enabled and a tenant can be resolved (see `buildKey()` in `Padmission\DataLens\Services\CacheManager`). To verify isolation in practice, create data as two different tenants and confirm a `data-lens:clear-cache` under one tenant doesn't affect cached data visible under the other.
+
+### Test 4: Create Test Report
+
+1. Log in to your Filament admin
+2. Navigate to Custom Reports
+3. Create a simple report
+4. Check database: `SELECT * FROM custom_reports` should show your tenant ID
+
+## Troubleshooting
+
+### Issue: Migration Failed - Tenant Column Missing
+
+**Problem:** Ran migrations before enabling `tenant_aware = true`. The tenant
+column is only created when tenancy is enabled at migration time, so the table
+exists without it.
+
+**Do not roll back.** `migrate:rollback` drops the `custom_reports` table and
+takes every saved report with it. Add the column with a forward migration
+instead:
+
+```bash
+php artisan make:migration add_tenant_key_to_custom_reports_table
+```
+
+```php
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+use Padmission\DataLens\Support\Utils;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        $table = config('data-lens.table_names.custom_reports');
+        $tenantKey = Utils::getTenantKeyName();
+
+        if (Schema::hasColumn($table, $tenantKey)) {
+            return;
+        }
+
+        Schema::table($table, function (Blueprint $blueprint) use ($tenantKey): void {
+            $blueprint->foreignId($tenantKey)->nullable();
+        });
+    }
+};
+```
+
+Enable `tenant_aware => true`, run `php artisan migrate`, then backfill the new
+column with the correct tenant for each existing report before making it
+non-nullable. Existing rows have no tenant, so they stay invisible under tenant
+scoping until you do.
+
+### Issue: "Tenant awareness is enabled but no tenant is resolvable"
+
+**Problem:** A report ran where no tenant resolves, so Data Lens refused to return every tenant's rows. Fix the tenant resolution with the debug steps below. If the context reports across tenants on purpose, allow it with `tenant_context.allow_without_tenant` ([When No Tenant Resolves](https://padmission.github.io/data-lens/#when-no-tenant-resolves)).
+
+### Issue: Reports Show All Data (No Tenant Isolation)
+
+**Problem:** One of these:
+
+- The report's table has no tenant column, so Data Lens adds no tenant filter.
+- The rows come from a relationship column, a relationship filter, a calculated or aggregate column, or a filter value suggestion. Data Lens adds no tenant filter there, so the related model needs its own tenant scope.
+- `allow_without_tenant` returned `true` in a context where the tenant should have resolved but did not.
+
+**Debug steps:**
+
+```php
+// 1. Check tenant resolution
+dd(\Padmission\DataLens\Support\TenantResolver::getTenantId()); // Should not be null
+
+// 2. Check if user is properly authenticated with tenant context
+dd(auth()->user(), filament()->getTenant());
+
+// 3. Verify your models have tenant scoping
+dd(\App\Models\Shop\Product::withoutGlobalScopes()->count()); // All records
+dd(\App\Models\Shop\Product::count()); // Tenant-scoped records
+```
+
+### Issue: Cache Not Isolated
+
+**Problem:** Cache keys don't include tenant prefix
+
+**Solution:** Verify tenant resolver in cache config:
+
+```php
+// app/Support/TenantResolver.php
+public static function resolve(): int|string|null
+{
+    return auth()->user()?->company_id; // Must return the actual tenant ID
+}
+```
+
+```php
+// config/data-lens.php
+'cache' => [
+    'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+],
+```
+
+### Issue: Scheduled Reports Missing Tenant Context
+
+**Problem:** Background jobs don't have tenant context
+
+**Debug:**
+
+```php
+// Check if Context is set in job
+use Illuminate\Support\Facades\Context;
+
+// In your job or scheduled task
+$tenantKey = config('data-lens.tenant_context.key', 'tenant_id');
+$tenantId = Context::get($tenantKey);
+if (!$tenantId) {
+    \Log::error('Tenant context missing in scheduled job');
+}
+```
+
+### Issue: Foreign Key Constraint Errors
+
+**Problem:** Models not properly configured with tenant relationships
+
+**Solution:** Ensure all your models have tenant foreign keys and relationships:
+
+```php
+// Migration for your models
+Schema::create('products', function (Blueprint $table) {
+    $table->id();
+    $table->foreignId('team_id')->constrained()->cascadeOnDelete();
+    // other columns
+});
+
+// Model
+class Product extends Model
+{
+    use BelongsToTeam;
+    
+    protected $fillable = ['team_id', /* other fields */];
+}
+```
+
+## Advanced Configuration
+
+### Custom Tenant Model Registration
+
+```php
+// Register custom tenant model
+DataLens::useTenantModel(\App\Models\Organization::class);
+```
+
+### Performance Optimization for Large Tenants
+
+```php
+// config/data-lens.php
+'cache' => [
+    'ttl' => [
+        'model_relationships' => 43200, // 12 hours for stable tenant data
+    ],
+],
+
+'through_relationships' => [
+    'optimize_queries' => true, // Enable query optimization
+    'cache_ttl' => 43200, // 12 hours — cache duration for through-relationship metadata
+],
+```
+
+### Custom Email Headers for Tenant Context
+
+```php
+class TenantAwareReportEmail extends \Padmission\DataLens\Mail\ReportEmail
+{
+    public function build()
+    {
+        $this->withSymfonyMessage(function ($message) {
+            $message->getHeaders()->addTextHeader(
+                'X-Tenant-ID', 
+                $this->schedule->customReport->getTenantKey()
+            );
+        });
+        
+        return parent::build();
+    }
+}
+
+// Register in config
+'mailable_classes' => [
+    'report_email' => TenantAwareReportEmail::class,
+],
+```
+
+### Debugging Tenant Resolution Chain
+
+Add debugging to understand resolution priority:
+
+```php
+// app/Support/TenantResolver.php
+namespace App\Support;
+
+use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Log;
+
+class TenantResolver
+{
+    public static function resolve(): int|string|null
+    {
+        $tenantId = auth()->user()?->team_id;
+
+        if ($tenantId) {
+            Log::debug('Tenant resolved from auth user', ['tenant_id' => $tenantId]);
+        }
+
+        if (! $tenantId && ($tenantId = Context::get('team_id'))) {
+            Log::debug('Tenant resolved from context', ['tenant_id' => $tenantId]);
+        }
+
+        if (! $tenantId && ($tenantId = filament()->getTenant()?->getKey())) {
+            Log::debug('Tenant resolved from Filament', ['tenant_id' => $tenantId]);
+        }
+
+        Log::debug('Final tenant resolution', ['tenant_id' => $tenantId]);
+
+        return $tenantId;
+    }
+}
+```
+
+```php
+// config/data-lens.php
+'cache' => [
+    'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+],
+```
+
+## Security Considerations
+
+### Preventing Cross-Tenant Data Access
+
+1. **Always use tenant-aware queries** - Never bypass global scopes without explicit reason
+2. **Validate tenant ownership** - In API endpoints, verify user belongs to tenant
+3. **Secure cache isolation** - Ensure tenant resolver never returns null unexpectedly
+4. **Audit tenant access** - Log tenant switches for security monitoring
+
+### Testing Multi-Tenant Security
+
+Create tests to verify tenant isolation:
+
+```php
+it('prevents cross-tenant data access', function () {
+    $tenant1 = Team::factory()->create();
+    $tenant2 = Team::factory()->create();
+    
+    $report1 = CustomReport::factory()->for($tenant1, 'team')->create();
+    $report2 = CustomReport::factory()->for($tenant2, 'team')->create();
+    
+    // Act as tenant1 user
+    $user1 = User::factory()->for($tenant1, 'team')->create();
+    actingAs($user1);
+    
+    // Should only see tenant1 reports
+    expect(CustomReport::count())->toBe(1);
+    expect(CustomReport::first()->id)->toBe($report1->id);
+});
+```
+
+## Best Practices
+
+1. **Enable tenant awareness early** - Before any migrations
+2. **Test thoroughly** - Verify isolation at query, cache, and job levels
+3. **Monitor performance** - Multi-tenant queries can be slower
+4. **Plan for scaling** - Consider tenant-specific databases for large installations
+5. **Document your setup** - Include tenant model relationships in your project docs
+
+## Migration from Non-Tenant Setup
+
+If you need to add multi-tenancy to existing Data Lens installation:
+
+1. **Backup your data** - Custom reports will need tenant assignment
+2. **Update configuration** - Enable tenant awareness
+3. **Create migration** to add tenant foreign keys to existing tables
+4. **Assign existing data** to appropriate tenants
+5. **Test thoroughly** - Ensure no data loss during transition
+
+This completes your multi-tenant setup. Your Data Lens installation now provides secure, isolated reporting for each tenant with automatic query scoping and cache isolation.
+
+
+# Virtual Columns
+
+Virtual columns let your Eloquent models register SQL-backed computed columns that appear alongside regular database columns in the report builder. They are ideal for resolving polymorphic relationship names, computing derived values, or exposing any SQL expression as a first-class reportable field.
+
+## When to Use Virtual Columns
+
+Use virtual columns when you need to expose data that:
+
+- Comes from a **polymorphic (MorphTo) relationship** where the target model varies per row
+- Requires a **SQL expression** to compute (CASE WHEN, subqueries, concatenations)
+- Isn't a direct database column but should be **sortable** in reports
+- Is already computed via raw SQL in your Filament resources and you want to reuse it in custom reports
+
+> **Note:** If you need simple math between two columns (add, subtract, multiply, divide), use **Calculated Columns** instead — they are user-definable through the report builder UI without any code changes.
+
+## Implementing Virtual Columns
+
+### Step 1: Implement the Interface
+
+Add the `HasDataLensVirtualColumns` interface to your model:
+
+```php
+use Padmission\DataLens\Contracts\HasDataLensVirtualColumns;
+use Padmission\DataLens\Data\VirtualColumnDefinition;
+use Padmission\DataLens\Enums\ColumnType;
+
+class Transaction extends Model implements HasDataLensVirtualColumns
+{
+    public static function dataLensVirtualColumns(): array
+    {
+        return [
+            'payee_name' => VirtualColumnDefinition::make('payee_name')
+                ->label('Payee Name')
+                ->type(ColumnType::TEXT)
+                ->expression(fn (string $table): string => "CASE
+                    WHEN {$table}.payeeable_type = 'App\\\\Models\\\\Vendor'
+                        THEN (SELECT name FROM vendors WHERE vendors.id = {$table}.payeeable_id LIMIT 1)
+                    WHEN {$table}.payeeable_type = 'App\\\\Models\\\\PropertyOwner'
+                        THEN (SELECT name FROM property_owners WHERE property_owners.id = {$table}.payeeable_id LIMIT 1)
+                    ELSE NULL
+                END")
+                ->sortable(),
+        ];
+    }
+}
+```
+
+### Step 2: That's It
+
+No configuration changes, no migrations, no registration. Data Lens automatically discovers virtual columns on any model that implements the interface. The columns appear in the field picker when users create or edit a report using that model.
+
+## VirtualColumnDefinition API
+
+Each virtual column is defined using a fluent builder:
+
+```php
+VirtualColumnDefinition::make('field_name')  // Required: unique key for this column
+    ->label('Display Label')                  // Label shown in the report builder
+    ->type(ColumnType::TEXT)                  // Column type for formatting
+    ->expression(fn (string $table) => ...)   // SQL expression (receives table name)
+    ->sortable()                              // Enable sorting (default: true)
+```
+
+### Available Column Types
+
+The `type()` method accepts any `ColumnType` enum value:
+
+- `ColumnType::TEXT` — Plain text (default)
+- `ColumnType::MONEY` — Currency formatting
+- `ColumnType::NUMBER` — Numeric formatting
+- `ColumnType::DATE` — Date formatting
+- `ColumnType::DATE_TIME` — Date and time formatting
+- `ColumnType::BOOLEAN` — Yes/No icon display
+- `ColumnType::BADGE` — Colored badge display
+
+Unlike real database columns, a virtual column's type is **not** inferred — it
+cannot be, because the expression is arbitrary SQL. Whatever you pass to
+`->type()` is what the report builder uses for formatting, and omitting it
+leaves the column as `ColumnType::TEXT`. Set it explicitly when the expression
+returns money, a date, or a boolean.
+
+### The Expression Closure
+
+The `expression()` method receives a closure that gets the **table name** as its argument and must return a valid SQL string:
+
+```php
+->expression(function (string $table): string {
+    return "CONCAT({$table}.first_name, ' ', {$table}.last_name)";
+})
+```
+
+The table name is injected at query time, so your SQL works correctly even when the table name varies (e.g., in subqueries or joins).
+
+> **Important:** The expression must return valid SQL for your database engine. Data Lens wraps it in parentheses and aliases it automatically — you don't need to add `AS column_name`.
+
+## Common Patterns
+
+### Resolving Polymorphic Relationship Names
+
+The most common use case — resolve a `MorphTo` relationship to a display name:
+
+```php
+'payee_name' => VirtualColumnDefinition::make('payee_name')
+    ->label('Payee Name')
+    ->type(ColumnType::TEXT)
+    ->expression(fn (string $table): string => "CASE
+        WHEN {$table}.payeeable_type = 'App\\\\Models\\\\Vendor'
+            THEN (SELECT name FROM vendors WHERE vendors.id = {$table}.payeeable_id LIMIT 1)
+        WHEN {$table}.payeeable_type = 'App\\\\Models\\\\PropertyOwner'
+            THEN (SELECT name FROM property_owners WHERE property_owners.id = {$table}.payeeable_id LIMIT 1)
+        WHEN {$table}.payeeable_type = 'App\\\\Models\\\\Agency'
+            THEN (SELECT name FROM agencies WHERE agencies.id = {$table}.payeeable_id LIMIT 1)
+        ELSE NULL
+    END")
+    ->sortable(),
+```
+
+> **Tip:** If your app uses a [morph map](https://laravel.com/docs/eloquent-relationships#custom-polymorphic-types){rel="&#x22;nofollow&#x22;"}, use the short morph aliases instead of fully-qualified class names — this avoids backslash escaping issues and is more portable across database engines.
+
+### Computed Money Fields
+
+Combine multiple columns into a computed financial value:
+
+```php
+'net_amount' => VirtualColumnDefinition::make('net_amount')
+    ->label('Net Amount')
+    ->type(ColumnType::MONEY)
+    ->expression(fn (string $table): string => "{$table}.amount - COALESCE({$table}.fee, 0)")
+    ->sortable(),
+```
+
+### Conditional Status Labels
+
+Map numeric or enum values to human-readable labels:
+
+```php
+'status_label' => VirtualColumnDefinition::make('status_label')
+    ->label('Status')
+    ->type(ColumnType::TEXT)
+    ->expression(fn (string $table): string => "CASE {$table}.status
+        WHEN 'pending' THEN 'Pending Review'
+        WHEN 'approved' THEN 'Approved'
+        WHEN 'rejected' THEN 'Rejected'
+        ELSE {$table}.status
+    END")
+    ->sortable(),
+```
+
+### Cross-Table Lookups
+
+Pull a value from a related table without defining a formal relationship:
+
+```php
+'project_name' => VirtualColumnDefinition::make('project_name')
+    ->label('Project Name')
+    ->type(ColumnType::TEXT)
+    ->expression(fn (string $table): string =>
+        "(SELECT name FROM projects WHERE projects.id = {$table}.project_id LIMIT 1)")
+    ->sortable(),
+```
+
+## How It Works
+
+When a report includes a virtual column, Data Lens:
+
+1. **Discovery** — Checks if the model implements `HasDataLensVirtualColumns` and merges virtual columns into the field list with a `virtual::` prefix
+2. **Type Detection** — Reads the column type from the `VirtualColumnDefinition` to auto-set formatting
+3. **Query Building** — Adds `selectRaw("(expression) as virtual_field_name")` to the report query
+4. **Sorting** — Uses `ORDER BY virtual_field_name` on the computed alias
+5. **Export** — Virtual columns are included in CSV/XLSX exports like any other column
+
+Virtual columns are **not eager-loaded** — they execute as part of the main SELECT statement, so they don't cause N+1 queries.
+
+## Limitations
+
+- **Searching** is disabled by default for virtual columns. SQL aliases cannot be used in WHERE clauses without wrapping in a subquery, which could impact performance.
+- **Filtering** through the visual filter builder is not supported for virtual columns. Use regular database columns for filter conditions.
+- **Database-specific SQL** — The expression must be valid for your database engine (MySQL, PostgreSQL, etc.). Data Lens does not abstract SQL differences.
+- **Performance** — Complex subqueries in CASE WHEN expressions execute per-row. For large datasets, consider adding indexes on the foreign key columns used in subqueries.
+
+
+# Commands
+
+## Available Commands
+
+Data Lens provides several artisan commands to help manage and maintain your reporting system.
+
+### data-lens\:install
+
+Interactive installation wizard for Data Lens.
+
+```bash
+php artisan data-lens:install [--force]
+```
+
+**Options:**
+
+- `--force` - Force the operation to run, overwriting existing files
+
+**Features:**
+
+- Detects existing Filament panels
+- Publishes configuration and migrations
+- Runs migrations with confirmation
+- Configures plugin settings interactively
+- Registers plugin in panel providers
+- Generates security policies
+
+### data-lens\:upgrade
+
+Publishes newly added migrations and clears caches after a `composer update`. Data Lens already publishes new migrations automatically when Composer runs, so you only need this command if you set `DATA_LENS_AUTO_PUBLISH_MIGRATIONS=false`, or to clear caches.
+
+```bash
+php artisan data-lens:upgrade [--force]
+```
+
+**Options:**
+
+- `--force` - Overwrite existing published files
+
+Does not run migrations itself — your deploy pipeline still runs `php artisan migrate`. See the [Upgrade Guide](https://padmission.github.io/data-lens/getting-started/upgrade) for details.
+
+### data-lens\:check
+
+Reports whether the database has the schema the installed package version requires, checked against the live schema.
+
+```bash
+php artisan data-lens:check [--json]
+```
+
+**Options:**
+
+- `--json` - Output machine-readable JSON instead of a table
+
+Exits non-zero when columns or tables are missing — wire it into CI to catch schema drift before production.
+
+### data-lens\:clear-cache
+
+Clear Data Lens cache entries.
+
+```bash
+php artisan data-lens:clear-cache [--type=TYPE] [--force]
+```
+
+**Options:**
+
+- `--type`- Specific cache type to clear (default: all)
+  - `all` - Clear all Data Lens cache
+  - `relationship_class`, `relationship_type`, `model_relationships`, `model_fields`, `filter_type` - Core metadata caches
+  - `through_relationship_metadata`, `model_through_relationships` - Through-relationship caches
+  - `summary_data`, `report_data` - Report and summary result caches
+  - `custom_field_options` - Custom field option caches (when the Custom Fields integration is enabled)
+- `--force` - Skip confirmation prompt
+
+**Examples:**
+
+```bash
+# Clear all cache
+php artisan data-lens:clear-cache
+
+# Clear only model fields cache
+php artisan data-lens:clear-cache --type=model_fields
+
+# Clear cache without confirmation
+php artisan data-lens:clear-cache --force
+```
+
+**Note:** Cache drivers that support tags (e.g. Redis) clear by tag; drivers that don't (file, database) fall back to a per-type key registry, so clearing a specific `--type` still only clears that type, not the whole cache.
+
+### data-lens\:suggest-excluded-columns
+
+Scan models for sensitive columns that should be excluded from reports.
+
+```bash
+php artisan data-lens:suggest-excluded-columns [--model=MODEL] [--format=FORMAT] [--include-timestamps]
+```
+
+**Options:**
+
+- `--model` - Specific model class to scan (repeatable, e.g. `--model="App\Models\User" --model="App\Models\Order"`)
+- `--format`- Output format
+  - `table` (default) - Display as formatted table
+  - `config` - Output as copy-pastable config array
+  - `json` - Output as JSON
+- `--include-timestamps` - Include timestamp columns (`created_at`, `updated_at`, `deleted_at`, `email_verified_at`) in suggestions
+
+**Examples:**
+
+```bash
+# Scan all models
+php artisan data-lens:suggest-excluded-columns
+
+# Scan specific model
+php artisan data-lens:suggest-excluded-columns --model="App\Models\User"
+
+# Get config-ready output
+php artisan data-lens:suggest-excluded-columns --format=config
+```
+
+**Risk Levels:**
+
+- **HIGH**: Passwords, tokens, API keys, secrets
+- **MEDIUM**: Personal information, financial data, salaries
+- **LOW**: Tracking data, analytics, configuration
+
+### data-lens\:check-scheduled-reports
+
+Check for scheduled reports that are due and queue them for processing.
+
+```bash
+php artisan data-lens:check-scheduled-reports [--debug] [--limit=N]
+```
+
+**Options:**
+
+- `--debug` - Enable detailed debug output
+- `--limit` - Limit the number of due schedules processed in this run
+
+**Usage:**
+This command should be scheduled to run regularly via Laravel's task scheduler:
+
+```php
+// In routes/console.php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('data-lens:check-scheduled-reports')->everyMinute();
+```
+
+**Features:**
+
+- Identifies reports due for generation
+- Queues report generation jobs
+- Respects timezone settings
+- Handles recurring schedules (daily, weekly, monthly)
+- Updates next run times
+
+### data-lens\:prune-exports
+
+Every export leaves a `data_lens_exports` record and a file on the export disk. Add the prune command to your scheduled tasks in `routes/console.php`:
+
+```php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('data-lens:prune-exports')->daily();
+```
+
+The command first marks failed any `Queued`, `Exporting` or `Merging` export with no progress for `exports.stale_after_minutes` (default 360). It then deletes `Completed` and `Failed` exports older than `exports.prune_after_days` (default 30), with their file and any leftover part files.
+
+### data-lens\:prune-drafts
+
+Delete drafts and working copies that nobody has touched recently. Saved reports are never deleted.
+
+```bash
+php artisan data-lens:prune-drafts [--days=14]
+```
+
+**Options:**
+
+- `--days` - Delete drafts not updated in this many days (whole number, 1 or more, default 14)
+
+**Usage:**
+Schedule it daily. The command runs without a signed-in user and covers every workspace:
+
+```php
+// In routes/console.php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('data-lens:prune-drafts')->daily();
+```
+
+**Features:**
+
+- Removes each draft's summaries and cached data with it. With a soft-deleting report model the draft is soft-deleted, and its revisions stay until it is force-deleted
+- Prunes a working copy by age even when its original was deleted
+- Prints how many drafts it deleted
+
+### data-lens\:refresh-schedules
+
+Recalculates the next run of every active schedule that is not due yet.
+
+```bash
+php artisan data-lens:refresh-schedules
+```
+
+Run it once after upgrading an app that uses immutable dates (`Date::use(CarbonImmutable::class)`) to a release with the schedule time fix, right after deploying. Schedules saved before that fix stored their next run at the wrong hour, and a stale run that is already due when the refresh runs, or fires before it, can be followed by the corrected run later the same day, so that schedule can send twice that day. A schedule keeps its stored run when that run is already due, or when the run it stands for has already passed, so the report still goes out late instead of being skipped. Exits non-zero when a schedule could not be recalculated or saved, after refreshing the rest.
+
+## Deployment Commands
+
+### Cache Management in Production
+
+```bash
+# Clear cache after deploying model changes
+php artisan data-lens:clear-cache --force
+
+# Warm cache by accessing reports (optional)
+php artisan tinker
+>>> \Padmission\DataLens\Services\ModelService::getAllModels();
+```
+
+### Multi-Tenant Deployments
+
+For multi-tenant applications, cache is isolated per tenant. To clear cache for all tenants:
+
+```bash
+# Clear all tenant caches
+php artisan data-lens:clear-cache --force
+
+# Or manually clear cache for one tenant (requires tenant_aware => true)
+php artisan tinker
+>>> \Padmission\DataLens\Support\TenantResolver::setTenantContext(1); // Set tenant context
+>>> \Padmission\DataLens\Services\CacheManager::clear();
+```
+
+## Maintenance Commands
+
+### Database Cleanup
+
+Remove old schedule history:
+
+```sql
+-- MySQL / MariaDB
+DELETE FROM custom_report_schedule_history
+WHERE created_at < DATE_SUB(NOW(), INTERVAL 90 DAY);
+```
+
+```sql
+-- PostgreSQL
+DELETE FROM custom_report_schedule_history
+WHERE created_at < NOW() - INTERVAL '90 days';
+```
+
+### Queue Monitoring
+
+Monitor report generation jobs:
+
+```bash
+# Check failed jobs
+php artisan queue:failed
+
+# Retry failed report jobs
+php artisan queue:retry all
+```
+
+## Troubleshooting Commands
+
+### Debug Report Generation
+
+```bash
+# Test report generation without scheduling
+php artisan tinker
+>>> $report = \Padmission\DataLens\Models\CustomReport::find(1);
+>>> $service = app(\Padmission\DataLens\Services\ReportDataService::class);
+>>> $data = $service->getData($report, 1, 50);
+>>> dd($data);
+```
+
+### Check Configuration
+
+```bash
+# View current configuration
+php artisan tinker
+>>> config('data-lens');
+```
+
+
+# Database connections
+
+## Overview
+
+By default, Data Lens runs report queries and schema introspection on the connection defined by the reportable model. Set a reporting connection when those reads should hit a replica or warehouse instead of the primary.
+
+Data Lens internal tables — custom reports, schedules, summaries, and sharing — stay on the application's default connection. The override is not applied to those models.
+
+## Configuration
+
+Publish the config and set `db_connection`:
+
+```bash
+php artisan vendor:publish --tag="data-lens-config"
+```
+
+```php
+// config/data-lens.php
+'db_connection' => env('DATA_LENS_DB_CONNECTION'),
+```
+
+```env
+DATA_LENS_DB_CONNECTION=reporting
+```
+
+Leave it empty to keep today's behavior: each reportable model uses its own connection.
+
+## Per-model routing
+
+Register a resolver when only some models should leave the primary. Return `null` to fall through to `db_connection`, then to the model's connection.
+
+```php
+use Illuminate\Database\Eloquent\Model;
+use Padmission\DataLens\DataLens;
+
+DataLens::resolveConnectionUsing(function (Model $model): ?string {
+    return str_starts_with($model::class, 'App\\Models\\Analytics\\')
+        ? 'analytics_warehouse'
+        : null;
+});
+```
+
+The resolver is static for the process. In a long-lived worker, do not capture per-request state in the closure. Call `DataLens::clearConnectionResolver()` when the resolution should not outlive the current job, or decide only from the model.
+
+A non-empty string wins. An empty string, whitespace, or a non-string falls through.
+
+## What is routed
+
+The resolved connection is used for:
+
+- The report query, including filters, aggregates, eager loads of related models that do not set their own connection, exports, and summaries
+- Schema introspection (fields, column types, filter types, suggested column exclusions)
+- Custom-field aggregate SQL, which joins `custom_field_values` on that connection
+
+Field and filter caches include the resolved connection name, so a replica with a different schema does not reuse the primary's cached metadata.
+
+## Tenant safety
+
+When tenant awareness is on and a tenant id is present:
+
+- Models whose **native** table has no tenant column stay unscoped, even if the reporting schema has the column.
+- Models whose native table has the tenant column, and whose reporting schema does not, throw instead of running the query unscoped.
+- When both schemas have the column, the report query and aggregate joins constrain it to the current tenant.
+
+## Caveats
+
+The override is meant for a replica or warehouse that mirrors the primary schema.
+
+- **`custom_field_values` must exist on the override** when a report uses custom-field aggregate columns. A warehouse that does not replicate that table will error on those columns.
+- **Related models that set `protected $connection` stay on that connection.** Eager loads and on-demand aggregate queries follow the related model's own connection. Related models with no connection of their own follow the parent report query.
+- **Keep the tenant column in sync.** A replica that drops `tenant_id` from a tenant-scoped table fails closed.
+- **Cache keys include the connection name.** Entries written before this change are orphaned until they expire (about six hours). Run `php artisan data-lens:clear-cache` after deploying if you want them gone immediately.
+
+
+# Reports
+
+## Creating Reports
+
+1. Navigate to "Custom Reports" in your Filament panel
+2. Click "New Custom Report"
+3. Enter a name and select your data model
+
+### Column Configuration
+
+#### Adding Columns
+
+Use the column builder to add:
+
+- Direct model fields
+- Related model fields through relationships
+- Aggregate columns for calculations
+
+#### Column Formatting
+
+Click the paint brush icon to customize:
+
+**Display Options:**
+
+- Text color (danger, gray, info, primary, success, warning)
+- Text size (xs, sm, md, lg)
+- Font weight (thin to black)
+- Font family (sans-serif, serif, monospace)
+
+**Text Enhancements:**
+
+- Prefix/suffix text (e.g., "$" for currency, "%" for percentages)
+- Heroicons with customizable position and color
+- Character/word limits with truncation
+- Line clamping for multi-line text
+- HTML rendering (sanitized)
+
+**Numeric Formatting:**
+
+- Decimal places control
+- Locale-specific formatting (e.g., "en\_US", "de\_DE")
+- Value division (e.g., cents to dollars with divideBy: 100)
+
+**Date Formatting:**
+
+- Predefined formats: date only, datetime, time only, relative time
+- Custom PHP date format strings
+- Date tooltips on hover
+
+**Interactive Features:**
+
+- Copy to clipboard functionality
+- Custom success messages
+
+### Aggregate Columns
+
+Create calculated columns using the aggregate configuration modal (gear icon):
+
+**Supported Functions:**
+
+- COUNT - Count related records
+- COUNT DISTINCT - Count unique values
+- SUM - Total numeric values
+- AVG - Average values
+- MIN/MAX - Find minimum/maximum values
+
+**Aggregate Filtering:**
+
+- Complex filter conditions
+- Multiple filter groups with AND/OR logic
+- Field and relationship-based filters
+
+### Relationship Support
+
+Data Lens intelligently handles all Laravel relationship types:
+
+**Single-Value Relationships:**
+
+- BelongsTo - Direct parent record access
+- HasOne - Single related record fields
+- HasOneThrough - Navigate through intermediate models
+- MorphOne - Polymorphic single relationships
+
+**Multi-Value Relationships:**
+
+- HasMany - Aggregate multiple related records
+- HasManyThrough - Aggregate through intermediates
+- BelongsToMany - Many-to-many aggregations
+
+### Report Filtering
+
+The **Filters** tab lists a report's conditions as plain-English sentences, such as "Status is any of Paid" or "Has a unit where Bedrooms is at least 3". Select a sentence to edit it in the panel beside the list.
+
+- **Add condition** opens a field picker. Search finds the report's fields, its relationships, and fields on related records ("status" also finds "Tenancies › Status").
+- **Related records** conditions check for at least one, or no, related record. Every condition inside one applies to the same related record. You can follow up to three relationships deep.
+- **Show records matching all / any** sets how the top-level conditions combine.
+- **Add "or"** on a condition (or **Add "any of" set**) creates a set whose conditions are combined with "any" or "all", independently of the top level.
+- **Count matches** counts the records the unsaved filters match.
+- Aggregate conditions (counts or totals of related records) are under **Related records** in the picker when aggregate filters are enabled.
+
+Incomplete conditions are flagged in amber and must be finished before a new or changed condition can be saved. Conditions saved by an earlier version are never blocked: you can always open and re-save an existing report.
+
+The builder reads and writes the same stored filters as earlier versions, so existing reports, the API, exports and schedules behave exactly as before. To keep the previous filter-group builder, set `features.filter_builder.style` to `classic` (see [Configuration](https://padmission.github.io/data-lens/essentials/configuration#feature-toggles)).
+
+## Report Sharing
+
+Share reports with other users in your organization.
+
+### Sharing a Report
+
+1. Open a report and click "Edit"
+2. In the "Share with Users" dropdown, select users
+3. Save the report
+
+### Notifications
+
+When you share a report, selected users receive:
+
+- **In-app notification** - Appears in the notification bell
+- **Email notification** - Sent to their email address
+
+Both notification types can be enabled/disabled in configuration. See [Report Sharing Configuration](https://padmission.github.io/data-lens/essentials/configuration#report-sharing-configuration) for details.
+
+### Finding Shared Reports
+
+When sharing is enabled, the Custom Reports list is split into tabs:
+
+| Tab                     | Lists                                                                                                                                                                                                                                                      |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **My Custom Reports**   | Reports you created.                                                                                                                                                                                                                                       |
+| **Shared with Me**      | Reports someone else shared with you directly. Shown when `user_sharing_enabled` is on.                                                                                                                                                                    |
+| **Shared with My Team** | Reports a teammate shared with your whole tenant that weren't also shared with you directly. Shown when [tenant sharing](https://padmission.github.io/data-lens/essentials/multi-tenancy#tenant-shared-reports) is on and the panel has a Filament tenant. |
+
+A report appears in only one tab. The tabs sort the reports the list already showed into groups and don't change who can see a report. Your own reports never appear under the shared tabs, even if they're also on their own share list. A copy you make with **Duplicate** belongs to you, so it appears under My Custom Reports. The copy doesn't keep the original's shared users, isn't shared with your tenant (unless your app shares every new report with the tenant), and its API access is off, whatever the original's settings.
+
+To take a report someone shared with you off your list, use **Remove from my list** on its row or in the report's Actions menu. Only you are removed from its share list; the report and everyone else it is shared with keep it. It isn't offered on a report shared with your whole tenant, because that report would stay on your list through the tenant share. Hosts can restrict it with a `leave` policy method or gate, and can record it by listening for `Padmission\DataLens\Events\CustomReportRemovedFromList`.
+
+- The list opens on the first tab that has reports. Someone who has created no reports but has been sent some lands on Shared with Me.
+- The shared tabs add a **Shared By** column with the report creator's name. The name comes from Filament (`HasName::getFilamentName()`, or else the user's `name` attribute).
+- An empty shared tab explains what will appear there and doesn't show the empty-state **New Custom Report** button, because a new report would be listed under My Custom Reports. The header button is still there.
+- With user and tenant sharing both off, the list stays one table of your own reports, with no tabs.
+
+Shared with Me checks membership through your report model's `users()` relationship. If your app uses a custom report model (`DataLens::useCustomReportModel()`), any constraints you add to `users()` also apply here. For example, if `users()` only counts shares made in the current tenant, so does Shared with Me. The default policy checks access to view a report through the same relationship, so the tab lists exactly the shared reports a recipient can open. Tenant isolation works as it does elsewhere in Data Lens: through Filament's tenant scoping of the report model and the tenant check on team-shared reports.
+
+#### All Reports for administrators
+
+Hosts can give some users (administrators, say) an **All Reports** tab that lists every report in the current tenant, with a **Created By** column:
+
+```php
+use Padmission\DataLens\DataLens;
+
+DataLens::showAllReportsTabWhen(fn (): bool => auth()->user()->isAdmin());
+```
+
+The list never opens on it. Listing a report doesn't grant access to it: viewing, editing, deleting and the other row actions still go through your report policy, so give the same users the matching policy rights if they should act on what they see. On a tenant-aware install the tab is only offered when a tenant is resolved, and only lists that tenant's reports. Pass `null` to remove the tab.
+
+The tab keys are `ListCustomReports::MINE_TAB`, `SHARED_WITH_ME_TAB`, `SHARED_WITH_TEAM_TAB` and `ALL_REPORTS_TAB`. Labels and empty-state text are in the `list_tabs` group of the package translations, which you can override by publishing them.
+
+### Access Control
+
+- Report creators always have access
+- Shared users can view the report
+- Users only see other users from their tenant in the sharing dropdown
+
+## Data Export
+
+Export report data in multiple formats:
+
+### Manual Export
+
+1. Navigate to your report
+2. Click the export button in the toolbar
+3. Select format (CSV or XLSX)
+4. Download begins automatically
+
+### Queued Exports
+
+For large datasets, exports are automatically queued:
+
+- Progress tracked via notifications
+- Download link provided when complete
+- Configurable chunk size for performance
+
+### Export Configuration
+
+```php
+// Per-panel settings in your panel provider
+DataLensPlugin::make()
+    ->exportsEnabled()
+    ->exportFormats(['csv', 'xlsx'])
+    ->defaultExportFormat('xlsx')
+    ->useTimestampsInFilename(false)
+
+// Global settings in config/data-lens.php
+'exports' => [
+    'should_queue' => true,  // Queue large exports
+    'chunk_size' => 2000,    // Rows per batch
+],
+```
+
+## Report Scheduling
+
+Schedule reports for automatic generation and email delivery.
+
+### Setting Up Schedules
+
+**Note:** The Schedules tab only appears when scheduling is enabled in the plugin configuration.
+
+1. Open a report and navigate to the "Schedules" tab
+2. Click "New Schedule"
+3. Configure schedule settings:
+   - **Name**: Schedule identifier
+   - **Frequency**: One-time, daily, weekly, monthly
+   - **Recipients**: Email addresses for delivery
+   - **Export Format**: CSV or XLSX
+   - **Email Content**: Subject and optional body text
+
+### Frequency Options
+
+- **One-time**: Run once on a specific date
+- **Daily**: Every day at specified time
+- **Weekdays**: Monday-Friday only
+- **Weekly**: Specific days of the week
+- **Monthly by Date**: e.g., 1st and 15th
+- **Monthly by Day**: e.g., First Monday
+
+### Schedule Requirements
+
+Add to your Laravel scheduler (`routes/console.php`):
+
+```php
+use Illuminate\Support\Facades\Schedule;
+
+Schedule::command('data-lens:check-scheduled-reports')->everyMinute();
+```
+
+## Multi-Tenant Usage
+
+For multi-tenant applications:
+
+1. Enable tenant awareness in configuration
+2. Reports automatically scope to current tenant
+3. API calls respect tenant boundaries
+4. Scheduled reports maintain tenant context
+
+See the [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) guide for full setup instructions.
+
+## Performance Tips
+
+- Add database indexes on frequently filtered columns
+- Use filters to limit dataset size
+- Enable caching for complex relationships
+- Queue large exports
+- Optimize database queries with proper indexes
+
+
+# Advanced Features
+
+## Complex Aggregate Filtering
+
+Build sophisticated aggregate conditions using the visual filter builder:
+
+### Filter Groups
+
+Create multiple filter groups with AND/OR logic:
+
+- Group filters logically
+- Nest conditions within groups
+- Visual organization with operator display
+
+### Relationship Filters in Aggregates
+
+Filter aggregates based on related model conditions:
+
+```sql
+COUNT(orders) WHERE orders.status = 'completed'
+  AND orders.customer.country = 'US'
+```
+
+## Through Relationships
+
+Data Lens provides optimized support for HasOneThrough and HasManyThrough relationships.
+
+### Configuration
+
+```php
+// config/data-lens.php
+'through_relationships' => [
+    'max_depth' => 3,          // Maximum chain depth considered when resolving through relationships
+    'optimize_queries' => true, // Enable query optimizations for through relationships
+    'cache_ttl' => 43200,       // 12 hours — cache duration for through-relationship metadata
+],
+```
+
+## Cache Management
+
+### Intelligent Caching
+
+Data Lens caches expensive operations:
+
+- Model introspection results
+- Relationship metadata
+- Filter type detection
+- Through relationship chains
+
+### Multi-Tenant Cache Isolation
+
+> 📖 **For complete multi-tenant setup, see the [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) guide**
+
+Automatic cache isolation per tenant prevents data leakage:
+
+```php
+// config/data-lens.php
+'cache' => [
+    'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+],
+```
+
+Use an array callable rather than a closure — `config:cache` cannot serialise
+closures. See [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) for the resolver class.
+
+### Cache Clearing Strategies
+
+```bash
+# Clear all cache
+php artisan data-lens:clear-cache
+
+# Clear specific type
+php artisan data-lens:clear-cache --type=model_fields
+
+# In deployment scripts
+php artisan data-lens:clear-cache --force
+```
+
+## Column Type Detection
+
+Data Lens automatically detects appropriate column types based on patterns:
+
+### Money Fields
+
+Automatically formatted when field names contain:
+
+- price, cost, amount, total, subtotal
+- fee, charge, payment, salary, wage
+- revenue, profit, expense, balance, deposit, refund
+
+### Boolean Fields
+
+Automatically rendered as badges when field names:
+
+- Start with: is\_, has\_, can\_, should\_
+- Contain: active, enabled
+
+### Custom Patterns
+
+```php
+// config/data-lens.php
+'column_type_detection' => [
+    'money_field_patterns' => ['custom_price_field'],
+    'boolean_field_patterns' => ['custom_flag'],
+],
+```
+
+## Model Labels
+
+Data Lens reads display labels directly from your Filament resources. If a `CustomerResource` overrides `getModelLabel()` to return a translated string, that label appears in the model picker in the report builder, the "Data Model" column in the report list, and the "Data Model" entry on the report view page.
+
+No configuration is required — this is automatic for any Filament resource registered in the active panel.
+
+### How resolution works
+
+1. The active Filament panel's registered resources are scanned.
+2. The first resource whose `$model` matches the report's data model wins.
+3. That resource's `getModelLabel()` (or `getPluralModelLabel()` for plurals) is called.
+4. If no resource matches, Data Lens falls back to humanizing the class basename — `App\Models\OrderItem` becomes `Order Item`.
+
+### Caching
+
+Resolved labels are cached using the existing `model_fields` cache. The default TTL is six hours and is configurable:
+
+```php
+// config/data-lens.php
+'cache' => [
+    'ttl' => [
+        'model_fields' => 21600, // 6 hours
+    ],
+],
+```
+
+When no panel is resolvable (e.g. inside a queued job that runs before any panel context is established), labels are **not** cached, so a later request inside a panel can still resolve a resource override.
+
+### Example: translated singular and plural
+
+```php
+namespace App\Filament\Resources;
+
+use Filament\Resources\Resource;
+
+class CustomerResource extends Resource
+{
+    protected static ?string $model = \App\Models\Customer::class;
+
+    public static function getModelLabel(): string
+    {
+        return __('models.customer.singular'); // "Cliente"
+    }
+
+    public static function getPluralModelLabel(): string
+    {
+        return __('models.customer.plural'); // "Clientes"
+    }
+}
+```
+
+The report-builder model picker will list "Cliente"; the report list and view page will mirror it.
+
+### Verifying it works
+
+In Tinker:
+
+```php
+\Padmission\DataLens\Support\ModelLabelResolver::singular(\App\Models\Customer::class);
+// => "Cliente"
+```
+
+To clear the cache during development:
+
+```bash
+php artisan data-lens:clear-cache
+```
+
+## Polymorphic (MorphTo) Relationships
+
+Data Lens supports polymorphic relationships (`MorphTo`) on host models, letting users pick fields from any concrete target type the relation can point to. The feature is opt-in per model.
+
+### Declaring morph targets
+
+Add the `HasDataLensMorphTargets` trait to your host model and declare the concrete target classes for each polymorphic relation:
+
+```php
+use Padmission\DataLens\Concerns\HasDataLensMorphTargets;
+
+class Transaction extends Model
+{
+    use HasDataLensMorphTargets;
+
+    public function payeeable(): \Illuminate\Database\Eloquent\Relations\MorphTo
+    {
+        return $this->morphTo('payeeable');
+    }
+
+    public static function dataLensMorphTargets(): array
+    {
+        return [
+            'payeeable' => [
+                \App\Models\Agency::class,
+                \App\Models\Vendor::class,
+                \App\Models\PropertyOwner::class,
+            ],
+        ];
+    }
+}
+```
+
+The trait declaration is the security boundary: a MorphTo without it stays hidden from the report builder.
+
+### How users see it
+
+When a model declares MorphTo targets, the relationship dropdown in the report builder shows **one entry per declared branch** — for example `payeeable → Agency`, `payeeable → Vendor`, `payeeable → PropertyOwner`. Users pick the branch they want; the field list then populates from that branch's columns.
+
+Reports can select fields from multiple branches in the same view. Each row populates exactly one branch column (the one matching that row's stored `*_type` value); the others are NULL.
+
+### Filtering by morph type
+
+Data Lens auto-exposes a synthetic `{relation}_type` field per declared MorphTo (e.g. `payeeable_type` for the example above). Use it as a filter to scope a report to one or more concrete types, or as an output column to display the human label of each row's type.
+
+### Filter semantics
+
+When a filter targets a branch field (e.g. `payeeable → Agency → name IS NULL`), Data Lens routes the query through `whereHasMorph` so the type predicate is implicit. `IS NULL` correctly means "the payeeable is an Agency with a null name" — not "the payeeable is anything other than an Agency".
+
+### Scope notes
+
+- The MorphTo branch picker uses Eloquent's eager-loading + per-row traversal; no extra joins are added to the base query.
+- Aggregating *over* a morph branch (e.g. "count agencies-paid") is not supported — the feature is for column selection and filtering only.
+- Deeper traversal beyond a morph branch (e.g. `payeeable → Agency → users → country`) is supported by the path walker but not yet surfaced in the deep-relationship configuration modal.
+
+## Calculated Columns
+
+Calculated columns are user-definable through the report builder UI — no code changes required. The form has three kinds:
+
+- **Simple math** between two operands (column or constant): `+`, `-`, `*`, `/`, `%`
+- **Aggregate functions** over a relationship: `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, `COUNT DISTINCT`
+- **Date arithmetic** on date or datetime columns: add a duration, subtract a duration, or compute the difference between two dates
+
+Operands can mix database columns, constants, and other calculated columns; expressions are evaluated by the database during the report query.
+
+### Date arithmetic operations
+
+| Operation       | Operands                           | Result                                        |
+| --------------- | ---------------------------------- | --------------------------------------------- |
+| `DATE_ADD`      | `date_column + N unit`             | New date shifted forward                      |
+| `DATE_SUBTRACT` | `date_column − N unit`             | New date shifted backward                     |
+| `DATE_DIFF`     | `date_column ↔ date_column (unit)` | Integer count of `unit` between the two dates |
+
+Supported units: `days`, `weeks`, `months`, `quarters`, `years`.
+
+**Example:** an order's expected delivery date is seven days after it shipped. Add a calculated column with:
+
+- Left operand: `shipped_at` (column)
+- Operation: `DATE_ADD`
+- Right operand: `7` (constant)
+- Unit: `days`
+
+The report query selects the computed timestamp alongside your other columns.
+
+### Database support
+
+Date arithmetic is compiled per connection at query time:
+
+- **MySQL / MariaDB** — native `DATE_ADD` / `DATE_SUB` / `TIMESTAMPDIFF`
+- **PostgreSQL** — interval arithmetic (`col + (N || ' unit')::interval`) plus `AGE()` / `EXTRACT()` for differences
+- **SQLite** — `datetime(col, '+N units')` plus `julianday()` and `strftime()` for differences
+
+The dialect is detected from the active database connection — no configuration is required, and reports created against one engine work unchanged when the connection is switched. Postgres has no `QUARTER` interval, so quarter arithmetic is internally rewritten to `3 months`.
+
+### NULL handling
+
+When any operand is `NULL` (for example, an order without a `shipped_at`), the calculated value is also `NULL` and the column renders empty. This holds across all three database engines.
+
+### Limitations
+
+- **Filtering and sorting** on a calculated date column use the column alias; indexes on the source date columns won't be used for that filter. For large datasets, prefer pre-filtering with a regular date filter on the source column.
+- **Quarters on Postgres** behave as `3 months`. For workloads where calendar-quarter semantics matter (e.g. fiscal-year boundaries), prefer expressing the report in months.
+
+## Advanced Formatting
+
+### Badge Columns
+
+Use the visual formatting interface to create badge columns:
+
+- Select badge style in the format configuration modal
+- Choose colors based on field values (success, warning, danger, etc.)
+- Configure color mappings for different states
+
+### Custom Icons
+
+Add Heroicons to enhance visual communication:
+
+- Position before or after text
+- Independent color configuration
+- Full Heroicon library support
+
+### HTML Content
+
+Safely render HTML content:
+
+- Automatic sanitization
+- Preserves safe formatting
+- Prevents XSS attacks
+
+## API Advanced Usage
+
+### IP Whitelisting
+
+Restrict API access to specific IPs (global configuration):
+
+```php
+// Enable API per panel
+DataLensPlugin::make()
+    ->apiEnabled()
+
+// Configure IP whitelist globally in config/data-lens.php
+'api' => [
+    'ip_whitelist' => [
+        '192.168.1.0/24',  // Subnet
+        '10.0.0.50',       // Single IP
+    ],
+],
+```
+
+## Scheduling Advanced Features
+
+### Complex Recurrence Rules
+
+Data Lens uses RFC 5545 compliant RRULE for complex schedules:
+
+- Every weekday at 9 AM
+- First and third Monday of each month
+- Last Friday of each quarter
+- Custom RRULE strings
+
+### Timezone Handling
+
+Configure timezone resolution for your application:
+
+```php
+// In AppServiceProvider boot method
+use Padmission\DataLens\DataLens;
+
+DataLens::setTimezoneResolver(function () {
+    return auth()->user()?->timezone ?? config('app.timezone');
+});
+```
+
+### Email Customization
+
+Create custom mail classes for advanced features:
+
+```php
+class TenantAwareReportEmail extends ReportEmail
+{
+    public function build()
+    {
+        // Add tenant-specific headers
+        $this->withSymfonyMessage(function ($message) {
+            $message->getHeaders()->addTextHeader(
+                'X-Tenant-ID', 
+                $this->schedule->customReport->tenant_id
+            );
+        });
+        
+        return parent::build();
+    }
+}
+```
+
+## Export Optimizations
+
+### Streaming Writer
+
+All exports (CSV and XLSX) are written row by row with `Spatie\SimpleExcel\SimpleExcelWriter`. Rows are read in primary key pages with `lazyById()`, which keeps eager loading, rather than loading the full result set into memory. A table without a usable primary key is read in offset pages sorted on every column:
+
+- Minimal memory footprint regardless of export size
+- Memory-efficient storage: uses `rename()` for local disks (zero memory copy), streams for S3/remote disks
+- Automatic cleanup of temporary files
+
+### Parallel Exports
+
+Every export of a table with a usable primary key is split into id ranges of `chunk_rows` (default 25000), written by parallel queue jobs in primary key order, and merged afterward. A report's own sort does not apply to the exported file. Only a table without a usable key is written by one streaming job. A key is usable when the model's key column exists and a primary or unique index covers that column alone, so a database view or a table whose key column repeats is written by the streaming job. Workers must share the export disk (S3 or a shared filesystem); a node-local disk fails at merge with a missing part.
+
+Set the queue's visibility timeout (SQS) or `retry_after` above the longest export job timeout (3600 seconds), or a second worker starts a job that is still running.
+
+```php
+// In config/data-lens.php
+'exports' => [
+    'chunk_rows' => 25000, // Rows per id-range part
+    'queue' => env('DATA_LENS_QUEUE'),
+    'queue_connection' => env('DATA_LENS_QUEUE_CONNECTION'),
+],
+```
+
+`parallel_enabled` / `parallel_threshold` are not read. Hosts that published those keys can delete them.
+
+## Security Features
+
+### Column Security
+
+Automatically exclude sensitive columns:
+
+```bash
+php artisan data-lens:suggest-excluded-columns --format=config
+```
+
+Output categorized by risk level:
+
+- **HIGH**: Passwords, tokens, keys
+- **MEDIUM**: Personal info, financial data
+- **LOW**: Tracking, configuration
+
+### Model Exclusions
+
+Prevent entire models from appearing in reports:
+
+```php
+'excluded_models' => [
+    \App\Models\AdminUser::class,
+    \App\Models\SystemConfig::class,
+],
+```
+
+Data Lens's own models (reports, schedules, summaries and the like, including your subclasses of them) are always excluded.
+
+## Performance Monitoring
+
+### Export Performance
+
+Scheduled export processing time is tracked on the schedule history record (`processing_time`), visible in the Schedules tab of a report.
+
+## Integration Features
+
+Data Lens integrates with popular Filament packages:
+
+```php
+'integrations' => [
+    'custom_fields' => true,    // Relaticle Custom Fields
+    'advanced_tables' => true,  // Advanced Tables
+],
+```
+
+### [Custom Fields](https://filamentphp.com/plugins/relaticle-custom-fields){rel="&#x22;nofollow&#x22;"}
+
+- Rich field types (text, select, date, file upload, etc.)
+- Multi-tenancy field configuration
+- Built-in validation framework
+
+### [Advanced Tables](https://filamentphp.com/plugins/kenneth-sese-advanced-tables){rel="&#x22;nofollow&#x22;"}
+
+- User-customizable saved views
+- Advanced filter builder
+- Column reordering and persistence
+
+## Debugging Tools
+
+### Debug Mode
+
+Enable detailed logging:
+
+```bash
+php artisan data-lens:check-scheduled-reports --debug
+```
+
+### Cache Inspection
+
+Check whether caching is active, and clear a specific type, from tinker or debug code (`CacheManager`'s methods are static):
+
+```php
+use Padmission\DataLens\Services\CacheManager;
+
+CacheManager::isEnabled(); // false in the `local` environment unless cache.force_in_local is true
+CacheManager::clear(CacheManager::TYPE_MODEL_FIELDS);
+```
+
+## Filter Builder in Your Own Forms
+
+You can put the report filter builder in any Filament form, for example to let users define rules that pick out records of one model.
+
+```php
+use App\Models\Household;
+use Padmission\DataLens\Filters\Builder\FilterBuilder;
+
+public static function configure(Schema $schema): Schema
+{
+    return $schema->components([
+        TextInput::make('name')->required(),
+        FilterBuilder::make(Household::class),
+    ]);
+}
+```
+
+The builder saves two attributes on the form's record. Store both as JSON columns and cast them:
+
+```php
+use Padmission\DataLens\Casts\FilterDataCast;
+use Padmission\DataLens\Data\SettingsData;
+
+protected function casts(): array
+{
+    return [
+        'filters' => FilterDataCast::class,  // the conditions
+        'settings' => SettingsData::class,   // settings.filters.global_logic_operator: "and" or "or" between top-level conditions
+    ];
+}
+```
+
+Apply the saved filters to a query with the same engine reports use:
+
+```php
+use Padmission\DataLens\Filters\Table\TableFilterBuilder;
+
+TableFilterBuilder::apply(
+    Household::query(),
+    $rule->filters,
+    Household::class,
+    $rule->settings->filters->globalLogicOperator,
+);
+```
+
+- **Pass the model.** `FilterBuilder::make()` without a model reads `data_model` from the form, as the report form does. A model passed in code is trusted. A model read from the form is not, because the browser can change form state, so **Count matches** only counts it if Data Lens offers it for reports or it's the model saved on the record.
+- **Same fields as reports.** The picker offers the fields and relationships your `included_columns`, `excluded_columns` and relationship settings allow, and **Count matches** refuses conditions on anything else.
+- **Replacing the classic builder.** `FilterBuilder::make(...)` is a drop-in replacement for `(new TableRepeaterFilterBuilder)->build()`. Both read and write the same `filters` and `settings`, so existing records keep working without migration.
+
+### Limiting What People Can Filter On
+
+When the builder is exposed to people outside the report designer, for example as an advanced filter on a resource table, list exactly what they may filter on. The query engine applies whatever conditions it's given, so anything not listed must be refused before it's queried.
+
+Extend `ModelFilterAllowlist` and name the fields per model and the relationships by their dot path from the root model:
+
+```php
+use App\Models\Property;
+use App\Models\Unit;
+use Padmission\DataLens\Filters\Allowlist\ModelFilterAllowlist;
+
+class PropertyFilters extends ModelFilterAllowlist
+{
+    public function model(): string
+    {
+        return Property::class;
+    }
+
+    protected function fieldNames(string $model): array
+    {
+        return match ($model) {
+            Property::class => ['name', 'city', 'created_at'],
+            Unit::class => ['bedrooms'],
+            default => [],
+        };
+    }
+
+    public function relationships(): array
+    {
+        return ['units' => ['model' => Unit::class, 'label' => 'Units']];
+    }
+
+    protected function includesCustomFields(string $model): bool
+    {
+        return $model === Property::class;
+    }
+}
+```
+
+Operators, value sources, comparison fields, dynamic values and select options are derived from the listed fields. Override any of them (`operators()`, `sources()`, `choices()`, ...) to narrow them further, or `limits()` to change the size caps (10 groups, 30 conditions, 2,000 characters per value and 100 selected options by default). Relationships can depend on the current user: `relationships()` is called whenever it's needed. Lookup, encrypted and multi-choice custom fields are never offered.
+
+Give the allowlist to the builder, and validate what's submitted before you query or store it:
+
+```php
+use Padmission\DataLens\Data\Filters\FilterGroupData;
+use Padmission\DataLens\Enums\LogicOperator;
+use Padmission\DataLens\Filters\Allowlist\FilterConditionValidator;
+use Padmission\DataLens\Filters\Builder\FilterBuilder;
+use Padmission\DataLens\Filters\Table\TableFilterBuilder;
+use Spatie\LaravelData\DataCollection;
+
+FilterBuilder::make(allowlist: new PropertyFilters);
+
+$state = (new FilterConditionValidator(new PropertyFilters))->validate([
+    'filters' => $data['filters'],
+    'global_logic_operator' => $data['settings']['filters']['global_logic_operator'] ?? 'or',
+]);
+
+TableFilterBuilder::apply(
+    $query,
+    new DataCollection(FilterGroupData::class, $state['filters']),
+    Property::class,
+    LogicOperator::from($state['global_logic_operator']),
+);
+```
+
+- **Fails closed.** `validate()` throws a `ValidationException` on anything incomplete, unlisted, over a limit or malformed, and returns the conditions rebuilt from only the keys the query engine reads. Use `passes()` for a yes or no. Conditions saved earlier (in a session or a URL) should go through it too: catch the exception and match no records. A missing `global_logic_operator` means "or", as it does in the builder; pass `defaultLogic: 'and'` to the constructor if your form defaults to "and". A `filters` or `global_logic_operator` key that is present but `null` is refused.
+- **The builder follows the allowlist.** The picker, search, editor options and **Count matches** offer only what it lists, aggregate conditions are off, and every builder action refuses anything else. An action that would take the conditions past a limit is refused with a notification. A condition that breaks the allowlist (for example one loaded from an older saved filter) stays on the outline with its problem shown, blocks saving, and can be fixed or removed.
+- **Use `FilterOutlineField::allowlist()`** when you build the field yourself instead of using `FilterBuilder::make()`.
+
+
+# Custom Dashboards Integration
+
+Data Lens integrates with [Filament Custom Dashboards](https://filamentphp.com/plugins/filament-custom-dashboards){rel="&#x22;nofollow&#x22;"} to let users add report summaries as widgets on drag-and-drop dashboards.
+
+## Prerequisites
+
+- Filament Custom Dashboards Plugin installed and configured
+- At least one Data Lens report with a configured summary
+
+## How It Works
+
+Data Lens provides four widget types that appear in the Custom Dashboards widget picker:
+
+| Widget                      | Description                                                            | Configuration                   |
+| --------------------------- | ---------------------------------------------------------------------- | ------------------------------- |
+| **Data Lens Stats**         | Displays statistics from a report summary (KPIs, counts, totals)       | Report + Summary + Stats Widget |
+| **Data Lens Chart**         | Renders a chart from a report summary (line, bar, pie, etc.)           | Report + Summary + Chart Widget |
+| **Data Lens Summary Table** | Shows summary data as a formatted table with grouping and aggregations | Report + Summary                |
+| **Data Lens Report Table**  | Displays the full report results table with sortable columns           | Report                          |
+
+Data Lens automatically registers the Livewire components for these widgets when the Custom Dashboards plugin is detected. To make them available in the Custom Dashboards widget picker, you must also register them in your panel provider (see setup below).
+
+## Setup
+
+### 1. Install Custom Dashboards Plugin
+
+Follow the [Custom Dashboards installation guide](https://filamentphp.com/plugins/filament-custom-dashboards){rel="&#x22;nofollow&#x22;"} to install and configure the plugin.
+
+### 2. Run Migrations
+
+Data Lens includes a migration for the widget configuration table. If you have already published Data Lens migrations previously, publish the new migration first:
+
+```bash
+php artisan vendor:publish --tag="data-lens-migrations"
+php artisan migrate
+```
+
+This creates the `data_lens_cd_widget_configurations` table that stores which report, summary, and widget each dashboard widget should display.
+
+> **Note:** If you installed Data Lens using `php artisan data-lens:install`, the migration is published automatically.
+
+### 3. Register Widgets in Your Panel
+
+Add Data Lens widgets to the Custom Dashboards plugin in your panel provider:
+
+```php
+use Filament\CustomDashboardsPlugin\CustomDashboardsPlugin;
+use Padmission\DataLens\DataLensPlugin;
+use Padmission\DataLens\Widgets\CustomDashboards\DataLensChartWidget;
+use Padmission\DataLens\Widgets\CustomDashboards\DataLensReportTableWidget;
+use Padmission\DataLens\Widgets\CustomDashboards\DataLensStatsWidget;
+use Padmission\DataLens\Widgets\CustomDashboards\DataLensSummaryTableWidget;
+
+public function panel(Panel $panel): Panel
+{
+    return $panel
+        ->plugins([
+            DataLensPlugin::make(),
+            CustomDashboardsPlugin::make()
+                ->widgets([
+                    DataLensChartWidget::class,
+                    DataLensReportTableWidget::class,
+                    DataLensStatsWidget::class,
+                    DataLensSummaryTableWidget::class,
+                    // ... your other custom dashboard widgets
+                ]),
+        ]);
+}
+```
+
+## Creating a Dashboard with Data Lens Widgets
+
+### Step 1: Create a Report with Summaries
+
+Before adding widgets to a dashboard, ensure you have at least one Data Lens report with a configured summary. Summaries define the aggregations and groupings that power the widgets.
+
+See the [Reports](https://padmission.github.io/data-lens/usage/reports) guide for details on creating reports and summaries.
+
+### Step 2: Add a Widget to a Dashboard
+
+1. Navigate to Custom Dashboards in your panel
+2. Create or edit a dashboard
+3. Click "Add Widget" and select one of the Data Lens widget types
+4. Configure the widget:
+   - **Report**: Select which Data Lens report to pull data from
+   - **Summary**: Choose a summary from the selected report (not required for Report Table)
+   - **Widget** (Stats and Chart only): Pick which specific widget from the summary to display
+
+### Step 3: Arrange and Resize
+
+Use the drag-and-drop interface to position and resize widgets. Each widget respects the column span set in the Custom Dashboards layout, or falls back to its default:
+
+- Stats and Chart widgets default to their summary-defined span
+- Summary Table and Report Table widgets default to full width
+
+## Widget Details
+
+### Data Lens Stats Widget
+
+Displays a stats overview from a report summary. This renders the same KPI cards you see on the report's summary tab -- totals, counts, averages, etc.
+
+**Configuration form fields:**
+
+- Report (searchable dropdown)
+- Summary (filtered by selected report)
+- Widget (filtered by selected summary, shows only stats-type widgets)
+
+### Data Lens Chart Widget
+
+Renders a chart visualization from a report summary. Supports all chart types configured in the summary (line, bar, pie, doughnut, etc.).
+
+**Configuration form fields:**
+
+- Report (searchable dropdown)
+- Summary (filtered by selected report)
+- Widget (filtered by selected summary, shows only chart-type widgets)
+
+### Data Lens Summary Table Widget
+
+Displays summary data as a formatted table with grouping columns and aggregation values. This is useful for tabular breakdowns like "Revenue by Category" or "Orders by Status".
+
+**Configuration form fields:**
+
+- Report (searchable dropdown, filtered to reports with summaries)
+- Summary (filtered by selected report)
+
+The table automatically renders:
+
+- Grouping columns as row identifiers
+- Aggregation values with proper formatting (currency, percentages, etc.)
+
+### Data Lens Report Table Widget
+
+Displays the full results table from a Data Lens report with sortable columns. Unlike the Summary Table which shows aggregated data, this widget renders the raw report query results -- useful for showing detailed record-level data on a dashboard.
+
+**Configuration form fields:**
+
+- Report (searchable dropdown)
+
+The table renders all configured report columns with sorting support and defaults to full width.
+
+## Auto-Registration
+
+Data Lens conditionally registers the Livewire components for its Custom Dashboard widgets only when the Custom Dashboards plugin is installed:
+
+```php
+if (class_exists(CustomDashboardsPlugin::class)) {
+    // Register Livewire components for Data Lens dashboard widgets
+}
+```
+
+This means Data Lens remains fully functional without the Custom Dashboards plugin -- the integration is entirely optional. The Livewire components are registered automatically, but you still need to register the widget classes in your panel provider's `CustomDashboardsPlugin::make()->widgets([...])` array so they appear in the widget picker.
+
+## Multi-Tenant Support
+
+When tenant awareness is enabled in Data Lens, dashboard widgets automatically scope their data to the current tenant. The report selector only shows reports belonging to the current tenant, and all query data respects tenant boundaries.
+
+## Troubleshooting
+
+### Widgets not appearing in the widget picker
+
+- Verify the Custom Dashboards plugin is installed: `composer show filament/custom-dashboards-plugin`
+- Ensure all four widgets are registered in your panel provider's `CustomDashboardsPlugin::make()->widgets([...])` array
+- Clear cached views: `php artisan view:clear`
+
+### "No summary data available" message
+
+- The selected report may not have any summaries configured
+- The summary may not have any widgets defined (for Stats and Chart types)
+- Check that the report has data -- empty reports produce empty summaries
+
+### Widget shows stale data
+
+Summary data is computed live from the report's underlying query. If the data appears stale:
+
+- Clear the Data Lens cache: `php artisan data-lens:clear-cache`
+- Check that the report's model and filters are correct
+
+
+# Report Builder API
+
+The builder API lets your own code create and change reports through one validated write path. Everything lives in the `Padmission\DataLens\Builder` namespace.
+
+Before it makes a working copy of a report, or saves one over its original, the writer checks that the user may see that report and passes your `view` policy, and refuses with an `AuthorizationException` otherwise. It never checks your `create` or `update` policies. `ReportInspector` takes no user; on a tenant-aware install it refuses, with `InvalidReportDefinition`, a report outside the current tenant. Authorize the user for creating and updating reports before you call either, as your own pages would. The draft strip on the report page does this for its own buttons: **Save changes** needs your `update` policy on the original and otherwise offers **Save as new report**, and **Save report**, **Save as my copy** and **Save as new report** need your `create` policy.
+
+## Drafts and Working Copies
+
+Code never edits a saved report in place. It works on a draft, and a person (or your code) then publishes it.
+
+- A **draft** is a new report with `is_draft` set. It has no original.
+- A **working copy** is a draft made from a saved report. Its `draft_of_id` points at that report, and its summaries remember their source through `source_summary_id`.
+
+Draft rules, enforced inside Data Lens:
+
+- Only the creator sees a draft. The report list hides drafts unless you set its **Report status** filter to Drafts or All reports, which shows your own.
+- A draft can't be shared, scheduled or served by the API. Those actions are hidden and refused. `createDraft` never shares a report with the tenant.
+- Dashboard widgets refuse drafts. A widget that points at a draft shows nothing, and drafts are missing from the widget pickers.
+- Drafts and working copies that nobody touches for 14 days are deleted by `data-lens:prune-drafts`. Schedule it daily. See [Commands](https://padmission.github.io/data-lens/essentials/commands).
+
+The draft columns, a `custom_report_revisions` table and the working copy fingerprint come from three new migrations, `07_`, `08_` and `09_`. Run `php artisan migrate` after upgrading. Rename the revisions table with `data-lens.table_names.custom_report_revisions`.
+
+## A Report Definition
+
+A `ReportDefinition` is the full desired state of a report. It is never a partial patch. Columns and filter groups use the same shape Data Lens stores.
+
+```php
+use Padmission\DataLens\Builder\ReportDefinition;
+
+$definition = ReportDefinition::from([
+    'data_model' => App\Models\Order::class,
+    'columns' => [
+        ['field' => 'number', 'label' => 'Number', 'type' => 'text', 'classification' => 'simple'],
+        ['field' => 'name', 'label' => 'Customer', 'type' => 'text', 'classification' => 'simple', 'relationship' => 'customer'],
+    ],
+    'filter_groups' => [[
+        'type' => 'filter_group',
+        'id' => 'open-orders',
+        'data' => [
+            'logic_operator' => 'and',
+            'expressions' => [
+                ['type' => 'field_expression', 'id' => 'open-orders-status', 'data' => ['field' => 'status', 'operator' => 'equals', 'value' => 'open']],
+            ],
+        ],
+    ]],
+    'summaries' => [[
+        'id' => null,
+        'name' => 'Orders by customer',
+        'configuration' => [
+            'grouping' => ['columns' => [['field_name' => 'customer.name']]],
+            'aggregations' => [['id' => 'total', 'source_column' => 'id', 'function' => 'count', 'label' => 'Total']],
+        ],
+    ]],
+]);
+```
+
+A summary with an `id` keeps that existing summary. A summary with a `null` id is new. A summary missing from the list is removed.
+
+`FilterTreeConverter` turns the builder tree that `FilterConditionValidator` accepts into stored filter groups, with `toStorage()`, and back, with `toBuilderTree()`.
+
+## Validating with an Allowlist
+
+`ReportDefinitionValidator::validate($definition, $allowlist)` throws `InvalidReportDefinition` with a plain-language message. `validateAndCount()` does the same and returns the row count. With `null`, it checks only that the model is allowed, the columns exist and the query runs: Data Lens's excluded columns and relationships are not checked. Pass an allowlist for any definition built from input you don't fully control.
+
+`createDraft` and `apply` take an optional `FilterAllowlist`. With one, every column, relationship, filter field and summary grouping or aggregation field must be listed. Filters also go through `FilterConditionValidator`. See [Limiting What People Can Filter On](https://padmission.github.io/data-lens/usage/advanced-features#limiting-what-people-can-filter-on) for how to write one.
+
+Validation always runs the report's query and a count, and a query failure is an `InvalidReportDefinition`. Every summary is built, and each new or changed one runs on the first 100 rows, set by `data-lens.builder.summary_test_rows`, so a summary that won't build or whose query fails is refused. A summary that fails only on a later row is not caught, and the report page shows the error when it renders that summary. On a plain draft, a change that removes a total, calculated or fallback column a summary groups by or totals is refused, because such a summary would still run and show blanks (a summary on a plain model field keeps working without its column); a working copy is checked when it is saved over its original instead (`SummaryDependencyBroken`).
+
+With an allowlist, these are refused, each with its own message:
+
+- Filter conditions on aggregates.
+- Filter conditions with extra `settings`.
+- Calculated columns.
+- Fallback columns.
+- Columns with `aggregate_filters`.
+- A `data_model` other than the allowlist's `model()`.
+
+## Writing
+
+Resolve `ReportWriter` from the container. Each method acts for the user you pass. Only a draft's creator can change it, and a stranger gets an `AuthorizationException`. On a tenant-aware install, a workspace must be resolved first.
+
+```php
+use Padmission\DataLens\Builder\ReportWriter;
+
+$writer = app(ReportWriter::class);
+
+$result = $writer->createDraft($user, 'Open orders', $definition, $allowlist);
+
+$result->report;         // the draft
+$result->revisionId;     // createDraft: the draft as built. apply and undo: the state before the change
+$result->changeSummary;  // ['Added column Number', ...]
+$result->rowCount;
+```
+
+| Method                                                               | What it does                                                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createDraft($user, $name, $definition, $allowlist = null)`          | Creates a private draft and its first revision, which holds the draft as built. There is no earlier state, so undoing this revision right away changes nothing: offer Undo from the first `apply`. After later changes, undoing it returns the draft to its first build. |
+| `apply($draft, $definition, $user, $allowlist = null)`               | Stores a revision of the current state, then saves the new definition.                                                                                                                                                                                                   |
+| `undo($draft, $revisionId, $user, $expectedNewestRevisionId = null)` | Restores a revision, and stores the state it replaced as a new revision. With `$expectedNewestRevisionId`, it refuses when the draft has a newer revision, or was edited after that revision.                                                                            |
+| `workingCopyFor($original, $user)`                                   | Returns your working copy of a saved report, or creates it.                                                                                                                                                                                                              |
+| `publish($draft, $user, $name = null)`                               | Saves a draft as a report. See below.                                                                                                                                                                                                                                    |
+| `publishAsNew($draft, $user, $name)`                                 | Turns a draft or working copy into your own saved report. Any original stays as it is.                                                                                                                                                                                   |
+| `discard($draft, $user)`                                             | Deletes a draft and its summaries. With a soft-deleting report model, the draft is soft-deleted and its revisions stay until it is force-deleted.                                                                                                                        |
+| `impactOf($original)`                                                | Counts who is affected by changing a saved report.                                                                                                                                                                                                                       |
+
+`publish` behaves by case:
+
+- A plain draft becomes a saved report. It is shared with the tenant only if auto-share is on.
+- A working copy of your own report is written onto the original, with the copy's name unless you pass one. If the original's definition, filter logic, name or summaries changed after the copy was made, it throws `OriginalChangedSinceCopy` and changes nothing; `publishAsNew` is the way out, and the report page offers **Save as new report**. Summaries update in place through `source_summary_id`, with their settings and widget configuration, new ones are created, and missing ones are deleted. The copy is deleted and the original is returned.
+- A working copy of someone else's report becomes your own report, named "Copy of :name[". If you can no longer see the original, it throws `AuthorizationException`, and `publishAsNew` is the way out.]
+- A working copy whose original was deleted becomes your own report under its current name.
+
+`impactOf` returns a `ReportImpact` with `sharedUsers`, `schedules`, `summaries`, `dashboardWidgets` and `apiEnabled`. `affectsOthers()` is true when people, schedules, widgets or the API depend on the report. The report page uses it in the Save confirmation.
+
+### Exceptions
+
+All exceptions live in `Padmission\DataLens\Builder`, next to the services. This differs from the rest of Data Lens, which keeps exceptions in `Padmission\DataLens\Exceptions`.
+
+| Exception                  | Thrown when                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InvalidReportDefinition`  | The definition fails validation, or the report belongs to another workspace. The message is safe to show to a person.                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `NotADraft`                | `apply`, `undo`, `publish`, `publishAsNew` or `discard` gets a saved report. Call `workingCopyFor()` first.                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `SummaryDependencyBroken`  | `publish` would remove a column that a summary groups by or aggregates. `missingFields` maps each summary name to its missing fields.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `OriginalChangedSinceCopy` | `publish` gets a working copy of your own report, and something publishing would write over changed on the original after the copy was made: its data model, columns, filters, filter logic, name or summaries. The copy keeps a fingerprint of those (`source_fingerprint`, migration `09_`). Sharing, the API settings and the API link do not count, because publishing keeps them as they are. A copy made before `09_` ran has no fingerprint and falls back to comparing the original's `updated_at` with the copy's `created_at`. |
+
+`apply` and `undo` also run the validator, so they throw `InvalidReportDefinition` for a bad definition. They validate before locking the draft, so a draft that changed while the change was checked is refused with `InvalidReportDefinition` too. Try `apply` again, or `undo` without `$expectedNewestRevisionId`; with it, the refusal is the stale one below, and a retry gets the same answer. `undo` throws Eloquent's `ModelNotFoundException` for a revision that doesn't belong to the draft. With `$expectedNewestRevisionId`, `undo` throws `InvalidReportDefinition` when the draft changed after that revision. Pass the `revisionId` of the change you are undoing, so a person's edits in the meantime are not overwritten.
+
+## Reading
+
+`ReportInspector` reads any report back as data.
+
+```php
+use Padmission\DataLens\Builder\ReportInspector;
+
+$inspector = app(ReportInspector::class);
+
+$definition = $inspector->definitionOf($report);
+$description = $inspector->describe($report);
+```
+
+- `definitionOf()` returns the report as a `ReportDefinition`, ready to change and pass to `apply()`.
+- `describe()` returns a `ReportDescription`: `definitionText` (one sentence about the data, filters and grouping), `rowCount`, `columnLabels` and `sampleRows`. Both arrays are keyed by column name. When two columns read the same field, the second is keyed `name__2`, the third `name__3`, skipping any key that is another column's own field name, so every column keeps its own label and values.
+
+`describe()` returns at most five sample rows. Set `data-lens.builder.sample_rows` to a lower number to return fewer, or to `0` for none.
+
+## Render Hooks
+
+Hosts can add content to two pages with Filament render hooks. The names are constants on `DataLensRenderHook`.
+
+| Constant                     | Where it renders                                 |
+| ---------------------------- | ------------------------------------------------ |
+| `CREATE_PAGE_START`          | In a **Describe it** tab on the New report page. |
+| `REPORT_LIST_HEADER_ACTIONS` | In the header actions of the report list.        |
+
+```php
+use Filament\Support\Facades\FilamentView;
+use Illuminate\Support\Facades\Blade;
+use Padmission\DataLens\Builder\DataLensRenderHook;
+
+FilamentView::registerRenderHook(
+    DataLensRenderHook::CREATE_PAGE_START,
+    fn (): string => Blade::render('<x-my-report-helper />'),
+);
+```
+
+When `CREATE_PAGE_START` renders anything for the current user, the New report page shows two tabs: **Describe it** with your content, open by default, and **Build it yourself** with the form and its Create buttons. When it renders nothing, the page shows the form alone. Rename the tabs with the `data-lens::data-lens.create_page.describe` and `create_page.build_yourself` translation keys.
+
+Pass `scopes: ListCustomReports::class` to limit the list hook to that page. A subclass of the list page keeps working with it.
+
+## Report Status Filter and Custom Tables
+
+The report list shows only saved reports by default. A **Report status** filter (Saved reports, Drafts, All reports) switches it to your own drafts. If you call `->filters([...])` inside a `DataLens::configureTableUsing()` callback, that call replaces the Report status filter. Add it back there:
+
+```php
+use Filament\Tables\Filters\TernaryFilter;
+
+DataLens::configureTableUsing(function (Table $table) {
+    return $table->filters([
+        // your filters
+        TernaryFilter::make('is_draft')
+            ->label(__('data-lens::data-lens.builder.filter.label'))
+            ->placeholder(__('data-lens::data-lens.builder.filter.all'))
+            ->trueLabel(__('data-lens::data-lens.builder.filter.drafts_only'))
+            ->falseLabel(__('data-lens::data-lens.builder.filter.saved_reports'))
+            ->searchable(false)
+            ->default(false),
+    ]);
+});
+```
+
+## Testing Your Host App
+
+Draft privacy runs against your report model, tenancy and panel, so Data Lens ships a Pest contract for your own test suite. Each check fails with a message that says what to fix.
+
+- **Report model.** `reportModel()` must equal `DataLens::customReportModel()`. Call `DataLens::useCustomReportModel()` in a service provider if it doesn't.
+- **Tenancy.** `data-lens.tenant_aware` must be on exactly when `tenantKey()` returns a column, and that column must be the Data Lens tenant key (`data-lens.column_names.tenant_foreign_key`).
+- **Draft creation.** `ReportWriter::createDraft` builds your report model, marked as a draft, owned by the creator, with the current tenant when `tenantKey()` is set.
+- **Draft privacy.** A colleague opening the creator's draft gets a 404 from the view page. This pins that your resource query doesn't leak drafts. It does not test your policy, because Data Lens refuses drafts to anyone but the creator before your policy runs.
+- **Shared report.** A published report shared with the colleague opens. This is the check that exercises your view policy, so the colleague needs view access, not create.
+
+Extend `ReportDraftHost` with two users in the same tenant, then run the contract:
+
+```php
+use App\Models\CustomReport;
+use App\Models\User;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
+use Padmission\DataLens\Testing\ReportDraftContract;
+use Padmission\DataLens\Testing\ReportDraftHost;
+
+describe('report drafts', fn () => ReportDraftContract::run(new class extends ReportDraftHost
+{
+    public function reportModel(): string
+    {
+        return CustomReport::class;
+    }
+
+    public function creator(): Model&Authenticatable
+    {
+        return User::factory()->create(['tenant_id' => test()->tenant->id]);
+    }
+
+    public function colleague(): Model&Authenticatable
+    {
+        return User::factory()->create(['tenant_id' => test()->tenant->id]);
+    }
+
+    public function panelId(): ?string
+    {
+        return 'app';
+    }
+
+    public function tenantKey(): ?string
+    {
+        return 'tenant_id';
+    }
+
+    public function currentTenantId(): mixed
+    {
+        return test()->tenant->id;
+    }
+}));
+```
+
+Skip `tenantKey()` and `currentTenantId()` on an app without tenancy. Each check boots the panel from `panelId()`, or the default panel when it returns `null`, and opens the view page of that panel's resource for your report model. Override `viewPage()` to return a page class when your resource subclass lives elsewhere. Override `actingAs()` when your access rules read more than the signed-in user, such as a Filament tenant. The contract builds its report on the creator's model, so that model must be available to Data Lens.
+
+
+# Support
+
+Need assistance? Encountered a bug? Have a feature request? We're here to help.
+
+- **Bug Reports & Feature Requests**: [GitHub Issues](https://github.com/Padmission/data-lens/issues){rel="&#x22;nofollow&#x22;"}
+- **Security Vulnerabilities**: See our [security policy](https://github.com/Padmission/data-lens/blob/4.x/.github/SECURITY.md){rel="&#x22;nofollow&#x22;"} — please do not open a public issue for security reports.
+
+Before opening an issue, check the [Troubleshooting](https://padmission.github.io/data-lens/community/troubleshooting) guide and search existing issues to see if it's already been reported.
+
+
+# Contributing
+
+Data Lens is open source and contributions are welcome — bug reports, feature suggestions, documentation improvements, and pull requests.
+
+Full contribution guidelines, coding standards, and the test suite instructions live in [CONTRIBUTING.md](https://github.com/Padmission/data-lens/blob/4.x/.github/CONTRIBUTING.md){rel="&#x22;nofollow&#x22;"} in the repository.
+
+## Quick Start
+
+```bash
+git clone https://github.com/YOUR_USERNAME/data-lens.git
+cd data-lens
+composer install
+
+composer test          # pint --test + rector --dry-run + pest
+composer analyse        # phpstan
+```
+
+All pull requests must pass `composer test` and include tests for new behavior.
+
+
+# License
+
+Data Lens is open-source software licensed under the [MIT license](https://github.com/Padmission/data-lens/blob/4.x/LICENSE){rel="&#x22;nofollow&#x22;"}.
+
+You are free to use, modify, and distribute Data Lens in both open-source and closed-source projects, with no obligation to share your changes.
+
+
+# Troubleshooting
+
+## Installation Issues
+
+### Styles Missing
+
+**Problem:** Column and filter builders look broken or unstyled
+
+**Solution:**
+
+1. Ensure you have a custom Filament theme
+2. Add the plugin's views to your theme CSS file (`resources/css/filament/admin/theme.css`):
+   ```css
+   @source '../../../../vendor/padmission/data-lens';
+   ```
+3. Rebuild your assets:
+   ```bash
+   npm run build
+   ```
+
+### Plugin Not Appearing
+
+**Problem:** Data Lens doesn't show in Filament navigation
+
+**Solution:**
+
+1. Clear all caches:
+   ```bash
+   php artisan cache:clear
+   php artisan config:clear
+   php artisan view:clear
+   ```
+2. Verify plugin registration:
+   ```php
+   use Padmission\DataLens\DataLensPlugin;
+
+   ->plugins([
+       DataLensPlugin::make(),
+   ])
+   ```
+3. Check navigation visibility:
+   ```php
+   DataLensPlugin::make()
+       ->shouldRegisterNavigation(true)
+   ```
+
+## Configuration Issues
+
+### Multi-Tenant Data Leakage
+
+**Problem:** Users see data from other tenants
+
+**Solution:**
+
+1. Enable tenant awareness in config **before** migrations:
+   ```php
+   'tenant_aware' => true,
+   ```
+2. Verify tenant foreign key exists in database tables
+3. Verify tenant is properly detected in your application
+4. If using custom tenant resolution, configure it in the cache settings:
+   ```php
+   // config/data-lens.php
+   'cache' => [
+       'tenant_resolver' => [\App\Support\TenantResolver::class, 'resolve'],
+   ],
+   ```
+   :brUse an array callable, not a closure — `config:cache` cannot serialise
+   closures, so a cached config would fail to load. See
+   [Multi-Tenancy](https://padmission.github.io/data-lens/essentials/multi-tenancy) for the resolver class.
+
+### Excluded Columns Still Appearing
+
+**Problem:** Sensitive columns show in report builder
+
+**Solution:**
+
+1. Run the detection command:
+   ```bash
+   php artisan data-lens:suggest-excluded-columns --format=config
+   ```
+2. Update config with suggestions:
+   ```php
+   'excluded_columns' => [
+       'global' => ['password', 'api_token'],
+       'models' => [
+           User::class => ['ssn'],
+       ],
+   ],
+   ```
+3. Clear cache:
+   ```bash
+   php artisan data-lens:clear-cache
+   ```
+
+## Performance Issues
+
+### Slow Report Loading
+
+**Problem:** Reports take too long to generate
+
+**Solution:**
+
+1. Enable caching in `config/data-lens.php` (on by default outside the `local` environment):
+   ```php
+   'cache' => [
+       'enabled' => true,
+       'force_in_local' => true, // Also cache when APP_ENV=local
+   ],
+   ```
+2. Add database indexes on filtered columns:
+   ```sql
+   CREATE INDEX idx_orders_created_at ON orders(created_at);
+   CREATE INDEX idx_orders_status ON orders(status);
+   ```
+3. Optimize through relationships:
+   ```php
+   'through_relationships' => [
+       'optimize_queries' => true,
+   ],
+   ```
+
+### Export Timeouts
+
+**Problem:** Large exports fail or timeout
+
+**Solution:**
+
+1. Enable queued exports in config/data-lens.php:
+   ```php
+   'exports' => [
+       'should_queue' => true,
+   ],
+   ```
+2. Exports already split across workers in `chunk_rows` parts. Point every worker at a shared disk (S3 or NFS). Only a table without a usable primary key is written by one streaming job:
+   ```php
+   // config/data-lens.php
+   'exports' => [
+       'chunk_rows' => 25000,
+       'queue' => env('DATA_LENS_QUEUE'),
+   ],
+   ```
+3. Ensure queue workers are running:
+   ```bash
+   php artisan queue:work
+   ```
+
+### XLSX Export Download Fails Over HTTP
+
+**Problem:** XLSX file downloads fail over HTTP but work correctly over HTTPS
+
+**Solution:**
+
+1. Use HTTPS for your application. XLSX exports require a secure connection to download properly.
+2. For local development with Laravel Herd:
+   ```bash
+   herd secure
+   ```
+3. For production, ensure your server is configured with a valid SSL certificate.
+
+> **Note:** The file format itself does not require HTTPS. This is a mixed-content
+> rule: when an HTTPS page starts a download that is served over — or redirects to —
+> plain HTTP, browsers block it as a mixed download. Serving the whole application,
+> including the download URL, over HTTPS avoids it.
+
+## API Issues
+
+### 403 Forbidden Error
+
+**Problem:** API requests return 403 Forbidden
+
+**Solution:**
+
+1. Check IP whitelisting in config/data-lens.php:
+   ```php
+   'api' => [
+       'ip_whitelist' => ['your.ip.address'],
+   ],
+   ```
+2. Verify API is enabled for the report:
+   - Navigate to report settings
+   - Enable API access
+   - Generate API key
+3. Check authentication method is correct
+
+### Report Not Found via API
+
+**Problem:** 404 error when accessing report via API
+
+**Solution:**
+
+1. Verify using correct UUID (not ID)
+2. Check API is enabled for report:
+   ```sql
+   -- MySQL / MariaDB
+   SELECT api_uuid, settings->>'$.api.enabled'
+   FROM custom_reports
+   WHERE name = 'Your Report';
+   ```
+   ```sql
+   -- PostgreSQL (settings is jsonb; the MySQL path syntax does not apply)
+   SELECT api_uuid, settings->'api'->>'enabled'
+   FROM custom_reports
+   WHERE name = 'Your Report';
+   ```
+3. Ensure report exists and user has access
+
+## Scheduling Issues
+
+### Scheduled Reports Not Sending
+
+**Problem:** Reports don't run at scheduled times
+
+**Solution:**
+
+1. Verify Laravel scheduler is running:
+   ```bash
+   * * * * * cd /your-project && php artisan schedule:run
+   ```
+2. Add Data Lens command to scheduler:
+   ```php
+   Schedule::command('data-lens:check-scheduled-reports')->everyMinute();
+   ```
+3. Check for errors:
+   ```bash
+   php artisan data-lens:check-scheduled-reports --debug
+   ```
+4. Verify email configuration:
+   ```bash
+   MAIL_MAILER=smtp
+   MAIL_FROM_ADDRESS=noreply@example.com
+   ```
+
+### Scheduled Report Stuck in Processing
+
+**Problem:** Schedule history shows `processing` status but never completes
+
+**Solution:**
+
+1. Check queue workers are running:
+   ```bash
+   php artisan queue:work
+   ```
+2. Check for failed jobs:
+   ```bash
+   php artisan queue:failed
+   ```
+3. Retry failed jobs:
+   ```bash
+   php artisan queue:retry all
+   ```
+4. The job chain (`GenerateScheduledExportJob` → `SendScheduledReportEmailsJob`) has proper failure handling - if a job fails, the history status updates to `failed` with error details stored in `error_message`.
+
+### Remote Storage Export Failures
+
+**Problem:** Exports to S3 or other remote storage fail silently
+
+**Solution:**
+
+1. Check your storage disk configuration in `config/filesystems.php`
+2. Verify credentials and permissions for the remote disk
+3. Export jobs now throw clear exceptions on write failures:
+   ```text
+   RuntimeException: Failed to write file to remote disk: {filename}
+   ```
+4. Check Laravel logs for detailed error messages
+
+### Attachment Size Errors
+
+**Problem:** Email reports fail with attachment too large
+
+**Solution:**
+
+1. Configure max attachment size:
+   ```php
+   'scheduling' => [
+       'max_attachment_size' => 5120, // 5MB in KB
+   ],
+   ```
+2. Large reports will automatically use download links instead
+
+## Cache Issues
+
+### Stale Data After Model Changes
+
+**Problem:** New fields don't appear after database changes
+
+**Solution:**
+
+1. Clear all Data Lens cache:
+   ```bash
+   php artisan data-lens:clear-cache --force
+   ```
+2. Clear specific cache type:
+   ```bash
+   php artisan data-lens:clear-cache --type=model_fields
+   ```
+3. For multi-tenant apps, ensure cache is cleared for all tenants
+
+### Cache Not Clearing on File/Database Drivers
+
+**Problem:** Cache entries persist after `data-lens:clear-cache` on the `file` or `database` cache driver
+
+**Solution:**
+
+1. File/database drivers don't support cache tags, so Data Lens falls back to a tracked key registry per cache type. Only keys written *after* this tracking was in place will be cleared reliably.
+2. Prefer Redis (or another tag-supporting driver) in production for more reliable clearing:
+   ```bash
+   CACHE_DRIVER=redis
+   ```
+
+## Common Error Messages
+
+### "Relationship class could not be determined"
+
+**Cause:** Invalid relationship path or excluded relationship
+
+**Fix:**
+
+- Check relationship exists in model
+- Verify not in `excluded_relationships` config
+- Ensure proper relationship naming
+
+### "Column type could not be resolved"
+
+**Cause:** Unknown database column type
+
+**Fix:**
+
+- Check column exists in database
+- Verify column isn't in `excluded_columns`
+- Clear cache and retry
+
+### "Export file not found"
+
+**Cause:** Export job failed or file was cleaned up
+
+**Fix:**
+
+- Check Laravel logs for export errors
+- Verify storage disk permissions
+- Ensure queue workers are running
+
+## Debug Mode
+
+Enable detailed logging for troubleshooting:
+
+1. Set environment variables:
+   ```bash
+   APP_DEBUG=true
+   LOG_LEVEL=debug
+   ```
+2. Run commands with debug flag:
+   ```bash
+   php artisan data-lens:check-scheduled-reports --debug
+   ```
+3. Check logs:
+   ```bash
+   tail -f storage/logs/laravel.log
+   ```
+
+## Getting Help
+
+If issues persist:
+
+1. Gather information:
+   - PHP version: `php -v`
+   - Laravel version: `php artisan --version`
+   - Filament version: `composer show filament/filament`
+   - Data Lens version: `composer show padmission/data-lens`
+   - Error messages and stack traces
+2. Check for updates:
+   ```bash
+   composer update padmission/data-lens
+   ```
+3. [Open an issue on GitHub](https://github.com/Padmission/data-lens/issues){rel="&#x22;nofollow&#x22;"}, including all gathered information and steps to reproduce.
+
+
+# Data Lens - Custom Reporting for Laravel Filament
+
+::u-page-hero
+#title
+Data Lens
+
+#description
+Custom reporting for Laravel Filament panels.
+
+Administrators build dynamic custom reports — columns from any model or relationship, advanced filters, aggregate columns, calculated fields — and export to CSV/XLSX or schedule them by email.
+
+#links
+  :::u-button
+  ---
+  color: neutral
+  size: xl
+  to: https://padmission.github.io/data-lens/getting-started/installation
+  trailing-icon: i-lucide-arrow-right
+  ---
+  Get started
+  :::
+::
+
+::u-page-section
+#title
+Why choose Data Lens?
+
+#features
+  :::u-page-feature
+  ---
+  icon: i-lucide-table-2
+  ---
+  #title
+  Visual Report Builder
+
+  #description
+  Build reports from any model or relationship with columns, filters, and aggregates — no code required.
+  :::
+
+  :::u-page-feature
+  ---
+  icon: i-lucide-building
+  ---
+  #title
+  Multi-Tenant Ready
+
+  #description
+  Automatic data isolation, tenant-scoped caching, and tenant-shared reports for SaaS applications.
+  :::
+
+  :::u-page-feature
+  ---
+  icon: i-lucide-sigma
+  ---
+  #title
+  Calculated & Aggregate Columns
+
+  #description
+  COUNT, SUM, AVG, date arithmetic, and simple math between columns — defined entirely through the UI.
+  :::
+
+  :::u-page-feature
+  ---
+  icon: i-lucide-download
+  ---
+  #title
+  CSV & XLSX Exports
+
+  #description
+  Streaming exports for large datasets, queued processing, and configurable formats.
+  :::
+
+  :::u-page-feature
+  ---
+  icon: i-lucide-clock
+  ---
+  #title
+  Scheduled Reports
+
+  #description
+  RFC 5545 recurrence rules for daily, weekly, or monthly report delivery by email.
+  :::
+
+  :::u-page-feature
+  ---
+  icon: i-lucide-puzzle
+  ---
+  #title
+  Full Filament Integration
+
+  #description
+  Works with Filament panels, multi-panel setups, and the Custom Dashboards plugin.
+  :::
+::

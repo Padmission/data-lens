@@ -1,0 +1,28 @@
+# Data Lens
+
+## Documentation Sets
+
+- [Data Lens](https://padmission.github.io/data-lens/llms-full.txt)
+
+## Docs
+
+- [Installation](https://padmission.github.io/data-lens/raw/getting-started/installation.md): Get started with Data Lens in just a few steps
+- [Quickstart](https://padmission.github.io/data-lens/raw/getting-started/quickstart.md): Create your first Data Lens report in a few minutes
+- [Upgrade Guide](https://padmission.github.io/data-lens/raw/getting-started/upgrade.md): Keep Data Lens up to date
+- [Configuration](https://padmission.github.io/data-lens/raw/essentials/configuration.md): Per-panel plugin settings and the global config file
+- [Multi-Tenancy](https://padmission.github.io/data-lens/raw/essentials/multi-tenancy.md): Set up tenant-isolated reporting from scratch
+- [Virtual Columns](https://padmission.github.io/data-lens/raw/essentials/virtual-columns.md): Register SQL-backed computed columns on your Eloquent models
+- [Commands](https://padmission.github.io/data-lens/raw/essentials/commands.md): Artisan commands for managing and maintaining Data Lens
+- [Database connections](https://padmission.github.io/data-lens/raw/essentials/database-connections.md): Route report queries and schema introspection to a read replica
+- [Reports](https://padmission.github.io/data-lens/raw/usage/reports.md): Building, sharing, exporting, and scheduling reports
+- [Advanced Features](https://padmission.github.io/data-lens/raw/usage/advanced-features.md): Filtering, caching, calculated columns, morph relationships, and more
+- [Custom Dashboards Integration](https://padmission.github.io/data-lens/raw/usage/custom-dashboards.md): Add report widgets to Filament Custom Dashboards
+- [Report Builder API](https://padmission.github.io/data-lens/raw/usage/builder-api.md): Create draft reports, edit working copies and publish them from your own code
+- [Support](https://padmission.github.io/data-lens/raw/community/support.md): Get help with Data Lens
+- [Contributing](https://padmission.github.io/data-lens/raw/community/contributing.md): How to contribute to Data Lens
+- [License](https://padmission.github.io/data-lens/raw/community/license.md): Data Lens is open source under the MIT license
+- [Troubleshooting](https://padmission.github.io/data-lens/raw/community/troubleshooting.md): Common issues and how to fix them
+
+## Landing
+
+- [Data Lens - Custom Reporting for Laravel Filament](https://padmission.github.io/data-lens/raw/index.md): Build dynamic custom reports, calculated fields, and exports for your Filament admin panel — no code required.
