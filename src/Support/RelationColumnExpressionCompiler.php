@@ -159,6 +159,10 @@ class RelationColumnExpressionCompiler
 
                 $resolved = self::resolveRow($subQuery, $currentModel, $relation, $segment, $previousAlias, $relatedModel, $alias, $relatedField, $isLast, $hidesParent && (self::isOneOfMany($relation) || self::canStandUnderAlias($currentModel)));
 
+                if ($resolved === null || ! self::hasStoredKey($currentModel, $relation, $relatedModel)) {
+                    return null;
+                }
+
                 if (! $resolved instanceof Builder) {
                     return $resolved;
                 }
@@ -172,7 +176,8 @@ class RelationColumnExpressionCompiler
             }
 
             if (! self::hasOnlyExpressibleQueryState($relationQuery, $segment, 'relation')
-                || ! self::hasOnlyExpressibleQueryState($scopedQuery, $relatedModel::class, 'global scope')) {
+                || ! self::hasOnlyExpressibleQueryState($scopedQuery, $relatedModel::class, 'global scope')
+                || ! self::hasStoredKey($currentModel, $relation, $relatedModel)) {
                 return null;
             }
 
@@ -907,6 +912,19 @@ class RelationColumnExpressionCompiler
         }
 
         throw new UnsupportedRelationException($relation::class);
+    }
+
+    /**
+     * A relation can name a key its table does not have, and one unknown column in the
+     * report's own SQL makes the whole report fail.
+     */
+    private static function hasStoredKey(Model $currentModel, Relation $relation, Model $relatedModel): bool
+    {
+        return match (true) {
+            $relation instanceof BelongsTo => SchemaColumnInspector::tableHasColumn($currentModel, $relation->getForeignKeyName()),
+            $relation instanceof HasOne, $relation instanceof MorphOne => SchemaColumnInspector::tableHasColumn($relatedModel, $relation->getForeignKeyName()),
+            default => true,
+        };
     }
 
     /**

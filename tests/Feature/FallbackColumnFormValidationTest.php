@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Livewire\Livewire;
 use Padmission\DataLens\Enums\ColumnClassification;
@@ -243,6 +244,21 @@ class FallbackFormPost extends Post
     {
         return $this->hasOne(Post::class, 'user_id', 'user_id')->having('title', 'x');
     }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'missing_id');
+    }
+
+    public function sequel(): HasOne
+    {
+        return $this->hasOne(Post::class, 'missing_id');
+    }
+
+    public function latestSequel(): HasOne
+    {
+        return $this->hasOne(Post::class, 'missing_id')->latestOfMany();
+    }
 }
 
 test('the modal offers only fields a fallback can show', function (): void {
@@ -271,12 +287,17 @@ test('the modal keeps a saved field a fallback cannot show', function (): void {
         ->and(savedSources($component)[0]['field'])->toBe('content');
 });
 
-test('the modal says so when a path has state a fallback cannot follow', function (): void {
+test('the modal says so when a fallback cannot follow a path', function (string $path, string $field): void {
     $component = openFallbackModal([['type' => 'column', 'field' => 'title'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class);
 
-    setPickedSource($component, ['relationship' => 'secondPost', 'field' => 'title'])->call('callMountedAction');
+    setPickedSource($component, ['relationship' => $path, 'field' => $field])->call('callMountedAction');
 
     expect($component->errors()->all())->toContain("This relationship can't be used in a fallback column. Choose another one.")
         ->and(savedSources($component)[0]['field'])->toBe('title')
         ->and(savedSources($component)[0]['relationship'] ?? null)->toBeNull();
-});
+})->with([
+    'state that would be lost' => ['secondPost', 'title'],
+    'a key its own table does not have' => ['reviewer', 'name'],
+    'a key the related table does not have' => ['sequel', 'title'],
+    'a one-of-many on a key the related table does not have' => ['latestSequel', 'title'],
+]);

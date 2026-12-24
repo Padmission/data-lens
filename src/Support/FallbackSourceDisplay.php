@@ -108,7 +108,7 @@ class FallbackSourceDisplay
 
     private static function canDisplayColumn(Model $model, string $field): bool
     {
-        if ($model->hasGetMutator($field) || $model->hasAttributeGetMutator($field)) {
+        if ($model->hasGetMutator($field) || $model->hasAttributeGetMutator($field) || self::isCipherSweetField($model, $field)) {
             return false;
         }
 
@@ -119,6 +119,15 @@ class FallbackSourceDisplay
         $cast = self::castName($model, $field);
 
         return $cast === null || in_array($cast, self::PLAIN_CASTS, true) || EnumService::castsToEnum($model, $field);
+    }
+
+    /**
+     * spatie/laravel-ciphersweet decrypts these after the query, and declares no cast for them.
+     */
+    private static function isCipherSweetField(Model $model, string $field): bool
+    {
+        return method_exists($model, 'getCipherSweetEncryptedRow')
+            && in_array($field, $model->getCipherSweetEncryptedRow()->listEncryptedFields(), true);
     }
 
     private static function isReadableClassCast(Model $model, string $field): bool

@@ -144,6 +144,25 @@ class LabelCastContact extends Contact implements HasDataLensVirtualColumns
     }
 }
 
+/**
+ * Encrypts a column the way spatie/laravel-ciphersweet does, which declares no cast.
+ */
+class LabelCipherSweetContact extends Contact
+{
+    protected $table = 'contacts';
+
+    public static function getCipherSweetEncryptedRow(): object
+    {
+        return new class
+        {
+            public function listEncryptedFields(): array
+            {
+                return ['phone'];
+            }
+        };
+    }
+}
+
 function labelReport(string $model, array $sources, ColumnType $type = ColumnType::TEXT): CustomReport
 {
     return CustomReport::factory()->create([
@@ -363,6 +382,8 @@ it('says which fields a fallback can show as a normal column does', function (st
     'class cast that shows other text' => [LabelClassCastContact::class, 'name', false],
     'class cast over a number' => [LabelClassCastContact::class, 'tenant_id', false],
     'encrypted class cast' => [LabelClassCastContact::class, 'email', false],
+    'column encrypted by CipherSweet' => [LabelCipherSweetContact::class, 'phone', false],
+    'plain column beside one encrypted by CipherSweet' => [LabelCipherSweetContact::class, 'name', true],
     'accessor over the stored value' => [LabelCastContact::class, 'name', false],
     'not a column' => [Post::class, 'nope', false],
     'related path' => [Post::class, 'user.name', false],
