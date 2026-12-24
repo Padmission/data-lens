@@ -24,6 +24,12 @@ Get started
 
 </u-button>
 </template>
+
+<u-color-mode-image :height="980" :width="1440" alt="A Data Lens report in a Filament panel, with a monthly revenue chart, an orders by status chart and a table of orders" className="w-full,rounded-xl,shadow-2xl,ring,ring-default" dark="/images/report-dark.webp" light="/images/report-light.webp">
+
+
+
+</u-color-mode-image>
 </u-page-hero>
 
 <u-page-section>

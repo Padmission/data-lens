@@ -4,7 +4,7 @@
 
 - **PHP**: 8.3 or higher
 - **Laravel**: 12.x or 13.x
-- **Filament**: 5.6.3 or higher
+- **Filament**: 5.12.1 or higher
 
 ## Installation
 
@@ -4096,6 +4096,18 @@ If issues persist:
 # Data Lens - Custom Reporting for Laravel Filament
 
 ::u-page-hero
+  :::u-color-mode-image
+  ---
+  height: 980
+  width: 1440
+  alt: A Data Lens report in a Filament panel, with a monthly revenue chart, an
+    orders by status chart and a table of orders
+  class: w-full rounded-xl shadow-2xl ring ring-default
+  dark: /images/report-dark.webp
+  light: /images/report-light.webp
+  ---
+  :::
+
 #title
 Data Lens
 

@@ -6,7 +6,7 @@
 
 - **PHP**: 8.3 or higher
 - **Laravel**: 12.x or 13.x
-- **Filament**: 5.6.3 or higher
+- **Filament**: 5.12.1 or higher
 
 ## Installation
 
