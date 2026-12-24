@@ -22,6 +22,7 @@ use Padmission\DataLens\Enums\AggregateFunction;
 use Padmission\DataLens\Models\CustomReport;
 use Padmission\DataLens\Models\CustomReportSummary;
 use Padmission\DataLens\Support\CustomFieldTenantConstraint;
+use Padmission\DataLens\Support\FallbackColumnNaming;
 use Padmission\DataLens\Support\RelationshipPathSegment;
 use Padmission\DataLens\Support\TenantColumnInspector;
 use Padmission\DataLens\Support\TenantResolver;
@@ -55,6 +56,10 @@ class SummaryDataService
     // Cleared at the start of every run, so an exclusion changed between runs applies on the next one.
     /** @var array<string, bool> */
     private array $guardMemo = [];
+
+    // Selected by the report itself, so the model's own column lists say nothing about them.
+    /** @var array<int, string> */
+    private array $fallbackNames = [];
 
     public function __construct(
         private readonly ReportDataService $reportDataService,
@@ -211,6 +216,7 @@ class SummaryDataService
     private function buildOptimizedQuery(CustomReport $report, array $config): Builder
     {
         $query = $this->reportDataService->buildQuery($report);
+        $this->fallbackNames = FallbackColumnNaming::ownNames($report->columns ?? [], $report->data_model);
 
         // Identify required relationships for eager loading
         $relationships = $this->identifyRequiredRelationships($config);
@@ -501,6 +507,10 @@ class SummaryDataService
      */
     private function extractFieldValue($record, string $fieldName)
     {
+        if ($record instanceof Model && in_array($fieldName, $this->fallbackNames, true)) {
+            return $record->getAttribute($fieldName);
+        }
+
         if ($record instanceof Model && $this->fieldReachesDataLensModel($record, $fieldName)) {
             return null;
         }

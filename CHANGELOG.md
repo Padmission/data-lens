@@ -4,6 +4,44 @@ All notable changes to `padmission/data-lens` are documented here.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Fallback columns reach nested relationships.** Each source in the Configure Fallback Sources window now has the same link button as a normal column, so a source can follow a path of single related records, such as an order's customer's company, up to `data-lens.columns.max_relationship_depth` levels. Only relationships that lead to one record are offered. A saved source deeper than the limit keeps working and is kept when you save.
+
+- **The report builder API accepts fallback columns under an allowlist.** `ReportDefinitionValidator`, `ReportWriter::createDraft()` and `ReportWriter::apply()` used to refuse every fallback column when you passed a `FilterAllowlist`. They now check each source the way they check a normal column, and refuse an incomplete column with its own message. The column may have an alias, as long as no field or other column uses that name. See "Fallback Columns" in the Report Builder API docs. The `builder.errors.fallback_column_not_allowed` translation key is gone.
+
+- **Virtual columns work as fallback sources** on the report's own model. Before, a report with one failed to run. A related model's virtual columns are no longer offered as a source, and the builder API refuses them.
+
+- **`FallbackExpressionCompiler::canDisplaySource($modelClass, $field)`** tells you whether a fallback over a field shows the same thing a normal column does.
+
+### Changed
+
+- **Fallback columns show labels instead of stored keys.** This changes what saved reports show. In a text or badge column, an enum source now shows its label ("In Progress", not `in_progress`), a true/false cast or a custom field toggle or checkbox shows Yes or No, and a single choice custom field shows the option's name instead of its id. Exports, the API, search and summaries use the same text, so update a filter, saved search or integration that looks for the stored key. An option that was removed counts as missing, so the next source is used. Number, date and money columns are unchanged, and a fallback badge keeps its neutral color.
+
+- **Fields a fallback can't show properly are no longer offered as sources**: encrypted and array casts, fields with an accessor, and encrypted, multiple choice or lookup custom fields. Saved ones are kept. A field with a custom class cast is still offered, and shows its stored value.
+
+- **A fallback constant made only of spaces is ignored**, like an empty one.
+
+- **`ReportDataService::getSampleValues()` returns the first rows the report page shows.** It had no order, so the database chose the rows.
+
+### Fixed
+
+- **One-of-many and has-one-through relationships work inside a longer path.** A fallback source or calculated column that read through a relation such as `latestOfMany()` in a path of two or more levels showed a blank. It now shows the value from the record the relation picks. A one-of-many relation from a table to itself now picks the right record too.
+
+- **A custom field read through a relationship in a fallback column comes from the right record.** It ignored one-of-many rules, ordering, conditions and soft deletes on the way there.
+
+- **Relations with their own conditions or order work inside a longer path.** One such as `hasOne()->latest('id')` made the report fail, or gave a later record's value. An offset, an extra join, raw SQL, scopes a relation removes (`withTrashed()`, `withoutGlobalScope()`), a custom owner key on `morphTo()`, and the relation's order before its model's are now followed too.
+
+- **An extra join or offset on a one-of-many or has-one-through relation is no longer ignored.** Such a source could show a record the relation leaves out. A relation with a `having` or a union can't be read this way, and neither can a `morphTo()` target whose scopes add a join, a group or an offset. The fallback window refuses those, and a saved one shows a blank.
+
+- **The type of a custom field column resolves from a model class name.** It threw a `TypeError`.
+
+- **Summaries on a fallback column work when `included_columns` lists the model's columns.** The report builder API refused them, and the summary showed one empty group.
+
+- **Fallback columns mix source types on PostgreSQL.** A text or badge column whose sources have different types made the report fail.
+
 ## [4.0.0] - 2026-12-23
 
 The first open-source release. It includes every change since 3.4.2, among them the 3.5 to 3.9 releases that shipped privately. See the upgrade guide for the breaking changes.

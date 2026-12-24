@@ -12,20 +12,32 @@ use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
 use Padmission\DataLens\Enums\ColumnClassification;
 use Padmission\DataLens\Services\ModelService;
+use Padmission\DataLens\Support\MorphTargetResolver;
 use Padmission\DataLens\Support\RelationshipPathSegment;
 
 class RelationshipConfigAction
 {
+    /**
+     * @param  string|null  $modelClass  the model the path starts from; null reads the report's data model beside the column rows
+     * @param  bool  $onlyToOne  offer only relations that resolve to one record, at every level
+     * @param  array<int, string>  $dependentFields  sibling fields cleared when a path is applied
+     */
+    public function __construct(
+        private readonly ?string $modelClass = null,
+        private readonly bool $onlyToOne = false,
+        private readonly array $dependentFields = ['field', 'type', 'label', 'aggregate_function'],
+    ) {}
+
     public function build(): Action
     {
         return Action::make('configureDeepRelationship')
             ->label(__('data-lens::data-lens.columns.configure_deep_relationship'))
             ->icon('heroicon-o-link')
-            ->tooltip(__('data-lens::data-lens.columns.configure_relationship_depth_tooltip', ['depth' => $this->maxDepth()]))
+            ->tooltip(__('data-lens::data-lens.columns.configure_relationship_depth_tooltip', ['depth' => self::maxDepth()]))
             ->color($this->getActionColor(...))
             ->badge($this->getActionBadge(...))
             ->modalHeading(__('data-lens::data-lens.columns.configure_relationship_path'))
-            ->modalDescription(__('data-lens::data-lens.columns.select_relationship_levels_description', ['depth' => $this->maxDepth()]))
+            ->modalDescription(__('data-lens::data-lens.columns.select_relationship_levels_description', ['depth' => self::maxDepth()]))
             ->modalSubmitActionLabel(__('data-lens::data-lens.columns.apply_relationship_path'))
             ->modalWidth('xl')
             ->slideOver()
@@ -36,20 +48,25 @@ class RelationshipConfigAction
             });
     }
 
-    private function maxDepth(): int
+    private function rootModel(Get $get): ?string
+    {
+        return $this->modelClass ?? $get('../../data_model');
+    }
+
+    public static function maxDepth(): int
     {
         return max(1, (int) config('data-lens.columns.max_relationship_depth', 3));
     }
 
-    private function exceedsMaxDepth(string $path): bool
+    public static function exceedsMaxDepth(string $path): bool
     {
-        return count(explode('.', $path)) > $this->maxDepth();
+        return count(explode('.', $path)) > self::maxDepth();
     }
 
     private function getActionColor(Get $get): string
     {
         $relationship = $get('relationship');
-        $modelClass = $get('../../data_model');
+        $modelClass = $this->rootModel($get);
 
         if ($modelClass && $relationship && ! str_contains((string) $relationship, '.') && ModelService::isThroughRelationship($modelClass, $relationship)) {
             return 'warning';
@@ -61,7 +78,7 @@ class RelationshipConfigAction
     private function getActionBadge(Get $get): ?string
     {
         $relationship = $get('relationship');
-        $modelClass = $get('../../data_model');
+        $modelClass = $this->rootModel($get);
 
         if ($modelClass && $relationship && ! str_contains((string) $relationship, '.') && ModelService::isThroughRelationship($modelClass, $relationship)) {
             return 'through';
@@ -107,7 +124,7 @@ class RelationshipConfigAction
 
     private function buildForm(Get $get): array
     {
-        $modelClass = $get('../../data_model');
+        $modelClass = $this->rootModel($get);
         $baseRelationship = $get('relationship');
 
         if (! $modelClass || ! $baseRelationship) {
@@ -119,7 +136,7 @@ class RelationshipConfigAction
             return [];
         }
 
-        if ($this->exceedsMaxDepth((string) $baseRelationship)) {
+        if (self::exceedsMaxDepth((string) $baseRelationship)) {
             return [$this->buildDepthExceededPlaceholder((string) $baseRelationship)];
         }
 
@@ -139,8 +156,8 @@ class RelationshipConfigAction
     {
         return TextEntry::make('pathExceedsDepth')
             ->label(__('data-lens::data-lens.columns.full_relationship_path'))
-            ->state(str_replace('.', ' → ', $path))
-            ->helperText(__('data-lens::data-lens.columns.relationship_path_exceeds_depth', ['depth' => $this->maxDepth()]))
+            ->state(RelationshipPathSegment::describe($path))
+            ->helperText(__('data-lens::data-lens.columns.relationship_path_exceeds_depth', ['depth' => self::maxDepth()]))
             ->columnSpanFull();
     }
 
@@ -148,12 +165,14 @@ class RelationshipConfigAction
     {
         $levels = [];
 
-        for ($level = 1; $level <= $this->maxDepth(); $level++) {
+        for ($level = 1; $level <= self::maxDepth(); $level++) {
             $decoded = isset($pathParts[$level - 1])
                 ? RelationshipPathSegment::decodeSegment($pathParts[$level - 1])
                 : [null, null];
 
-            $levels["level{$level}"] = $decoded[0];
+            // Only the to-one picker offers morph targets past the first level, and there the
+            // target decides which model the next level reads.
+            $levels["level{$level}"] = $this->onlyToOne ? ($pathParts[$level - 1] ?? null) : $decoded[0];
             $levels["level{$level}MorphTarget"] = $decoded[1];
         }
 
@@ -185,7 +204,7 @@ class RelationshipConfigAction
         return TextEntry::make('baseRelationship')
             ->label(__('data-lens::data-lens.columns.base_relationship'))
             ->state(function () use ($level1, $isThrough): string {
-                $content = $level1;
+                $content = RelationshipPathSegment::describe($level1);
                 if ($isThrough) {
                     $content .= ' ' . __('data-lens::data-lens.columns.through_relationship_label');
                 }
@@ -217,7 +236,7 @@ class RelationshipConfigAction
     {
         $selects = [];
 
-        for ($level = 2; $level <= $this->maxDepth(); $level++) {
+        for ($level = 2; $level <= self::maxDepth(); $level++) {
             $selects[] = $this->buildLevelSelect($modelClass, $levels, $level);
         }
 
@@ -244,7 +263,7 @@ class RelationshipConfigAction
             ->in(fn (Get $get): array => array_keys($this->getLevelOptions($modelClass, $level1, $this->getPreviousLevelValues($get, $level))))
             ->reactive()
             ->afterStateUpdated(function (Set $set) use ($level): void {
-                for ($next = $level + 1; $next <= $this->maxDepth(); $next++) {
+                for ($next = $level + 1; $next <= self::maxDepth(); $next++) {
                     $set("level{$next}", null);
                 }
             })
@@ -273,6 +292,10 @@ class RelationshipConfigAction
         $currentModel = $this->resolveModelForPath($modelClass, [$level1, ...$previousLevels]);
         if ($currentModel === null) {
             return [];
+        }
+
+        if ($this->onlyToOne) {
+            return MorphTargetResolver::expandMorphRelations($currentModel, ModelService::getRelationships($currentModel, 'singular'));
         }
 
         return array_merge(
@@ -318,7 +341,7 @@ class RelationshipConfigAction
             ->state(function (Get $get) use ($levels): string {
                 $path = $levels['level1'];
 
-                for ($level = 2; $level <= $this->maxDepth(); $level++) {
+                for ($level = 2; $level <= self::maxDepth(); $level++) {
                     $value = $get("level{$level}");
                     if ($this->isEmptyValue($value)) {
                         break;
@@ -327,7 +350,7 @@ class RelationshipConfigAction
                     $path .= '.' . $value;
                 }
 
-                return str_replace('.', ' → ', $path);
+                return RelationshipPathSegment::describe($path);
             })
             ->columnSpanFull();
     }
@@ -336,14 +359,14 @@ class RelationshipConfigAction
     {
         // A saved path deeper than the limit renders no level inputs, so
         // rebuilding from $data would silently truncate it to its base segment.
-        if ($this->exceedsMaxDepth((string) $get('relationship'))) {
+        if (self::exceedsMaxDepth((string) $get('relationship'))) {
             return;
         }
 
         $baseRelationship = $this->getBaseRelationship($get('relationship'));
         $path = $this->buildCompletePath($baseRelationship, $data);
 
-        if ($this->exceedsMaxDepth($path)) {
+        if (self::exceedsMaxDepth($path)) {
             return;
         }
 
@@ -362,7 +385,7 @@ class RelationshipConfigAction
     {
         $path = $baseRelationship;
 
-        for ($level = 2; $level <= $this->maxDepth(); $level++) {
+        for ($level = 2; $level <= self::maxDepth(); $level++) {
             if (empty($data["level{$level}"])) {
                 break;
             }
@@ -375,9 +398,8 @@ class RelationshipConfigAction
 
     private function resetDependentFields(Set $set): void
     {
-        $set('field', null);
-        $set('type', null);
-        $set('label', null);
-        $set('aggregate_function', null);
+        foreach ($this->dependentFields as $field) {
+            $set($field, null);
+        }
     }
 }

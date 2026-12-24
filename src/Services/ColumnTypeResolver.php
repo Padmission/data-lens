@@ -13,6 +13,7 @@ use Padmission\DataLens\DataLens;
 use Padmission\DataLens\Enums\ColumnType;
 use Padmission\DataLens\Enums\DatabaseColumnType;
 use Padmission\DataLens\Support\Utils;
+use Throwable;
 
 /**
  * Service responsible for resolving the appropriate column types
@@ -62,7 +63,7 @@ class ColumnTypeResolver
             }
 
             if (Utils::integrationCustomFieldsEnabled() && ModelService::isCustomField($fieldName)) {
-                $customField = ModelService::getCustomField($model, $fieldName);
+                $customField = ModelService::getCustomField($modelInstance, $fieldName);
                 if ($customField) {
                     return self::getColumnTypeFromCustomFieldType($customField->type);
                 }
@@ -73,7 +74,7 @@ class ColumnTypeResolver
 
             return DatabaseColumnType::fromType($dbType)->toColumnType();
 
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             // Log the error
             Log::warning("Failed to determine column type for {$fieldName}: {$e->getMessage()}");
 

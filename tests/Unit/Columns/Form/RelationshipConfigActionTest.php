@@ -7,13 +7,26 @@ use Filament\Infolists\Components\TextEntry;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Utilities\Set;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Padmission\DataLens\Columns\Form\RelationshipConfigAction;
 use Padmission\DataLens\Services\CacheManager;
 use Padmission\DataLens\Services\ModelService;
 use Padmission\DataLens\Support\RelationshipPathSegment;
 use Padmission\DataLens\Tests\Fixtures\Models\Country;
 use Padmission\DataLens\Tests\Fixtures\Models\Order;
+use Padmission\DataLens\Tests\Fixtures\Models\Payable;
 use Padmission\DataLens\Tests\Fixtures\Models\PayableTargetA;
+
+class RelationshipConfigActionPayableHolder extends Model
+{
+    protected $table = 'contacts';
+
+    public function payable(): BelongsTo
+    {
+        return $this->belongsTo(Payable::class);
+    }
+}
 
 beforeEach(function () {
     CacheManager::clear();
@@ -175,6 +188,37 @@ describe('RelationshipConfigAction', function () {
             expect(relationshipConfigActionSelectOptions($select, ['level2' => 'country', 'level3' => 'users']))
                 ->toHaveKey('country')
                 ->toHaveKey('posts');
+        });
+    });
+
+    describe('to-one paths', function () {
+        test('offers no plural relationship at any level', function () {
+            $method = new ReflectionMethod(RelationshipConfigAction::class, 'getLevelOptions');
+            $action = new RelationshipConfigAction(Order::class, onlyToOne: true);
+
+            expect($method->invoke($action, Order::class, 'user', []))
+                ->toHaveKey('country')
+                ->not->toHaveKey('posts')
+                ->and($method->invoke($action, Order::class, 'user', ['country']))
+                ->toHaveKey('primaryPost')
+                ->not->toHaveKey('users');
+        });
+
+        test('offers one option per morph target below the first level', function () {
+            $method = new ReflectionMethod(RelationshipConfigAction::class, 'getLevelOptions');
+            $action = new RelationshipConfigAction(RelationshipConfigActionPayableHolder::class, onlyToOne: true);
+            $encoded = RelationshipPathSegment::encodeSegment('payeeable', PayableTargetA::class);
+
+            expect($method->invoke($action, RelationshipConfigActionPayableHolder::class, 'payable', []))
+                ->toHaveKey($encoded)
+                ->not->toHaveKey('payeeable');
+        });
+
+        test('keeps a saved morph target in its level', function () {
+            $method = new ReflectionMethod(RelationshipConfigAction::class, 'extractLevels');
+            $encoded = RelationshipPathSegment::encodeSegment('payeeable', PayableTargetA::class);
+
+            expect($method->invoke(new RelationshipConfigAction(onlyToOne: true), ['payable', $encoded])['level2'])->toBe($encoded);
         });
     });
 

@@ -594,7 +594,7 @@ describe('Calculated field referencing a relationship field', function () {
             ->toBe(100.0);
     });
 
-    test('a nested path ending in a one-of-many hop degrades to NULL rather than guessing', function () {
+    test('a nested path ending in a one-of-many hop resolves the row the relation picks', function () {
         $report = CustomReport::factory()->create([
             'data_model' => Order::class,
             'columns' => [
@@ -627,10 +627,9 @@ describe('Calculated field referencing a relationship field', function () {
         $row = $query->where('orders.id', $this->currentOrder->id)->first();
 
         expect($row)->not->toBeNull();
-        // A nested hop cannot carry the ofMany aggregate join, so the operand
-        // refuses instead of emitting a bare `limit 1` that would have reported
-        // the *pending* 999.00 as this buyer's current order.
-        expect($row->calculated_nested_of_many_double)->toBeNull();
+        // A bare `limit 1` would have reported the *pending* 999.00 as this buyer's
+        // current order, and a plain newest-first order the pending 1.00.
+        expect((float) $row->calculated_nested_of_many_double)->toBe(100.0);
     });
 
     test('a HasOneThrough operand executes and resolves the related value', function () {

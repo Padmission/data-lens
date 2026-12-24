@@ -8,20 +8,28 @@ use Illuminate\Support\Facades\DB;
 use Padmission\DataLens\Builder\InvalidReportDefinition;
 use Padmission\DataLens\Builder\ReportDefinition;
 use Padmission\DataLens\Builder\ReportDefinitionValidator;
+use Padmission\DataLens\Contracts\FilterAllowlist;
+use Padmission\DataLens\DataLens;
 use Padmission\DataLens\DataLensPlugin;
 use Padmission\DataLens\Enums\ColumnClassification;
 use Padmission\DataLens\Filters\Allowlist\ModelFilterAllowlist;
 use Padmission\DataLens\Models\CustomReport;
+use Padmission\DataLens\Services\ReportDataService;
 use Padmission\DataLens\Services\SummaryDataService;
 use Padmission\DataLens\Tests\Fixtures\Filters\PostFilterAllowlist;
+use Padmission\DataLens\Tests\Fixtures\Models\Country;
 use Padmission\DataLens\Tests\Fixtures\Models\CustomReport as HostCustomReport;
 use Padmission\DataLens\Tests\Fixtures\Models\CustomReportSchedule as HostCustomReportSchedule;
 use Padmission\DataLens\Tests\Fixtures\Models\Payable;
 use Padmission\DataLens\Tests\Fixtures\Models\PayableTargetA;
 use Padmission\DataLens\Tests\Fixtures\Models\PayableTargetB;
 use Padmission\DataLens\Tests\Fixtures\Models\Post;
+use Padmission\DataLens\Tests\Fixtures\Models\PostWithGuardedAttributes;
 use Padmission\DataLens\Tests\Fixtures\Models\User;
 use Padmission\DataLens\Tests\Fixtures\Models\UserWithReports;
+use Spatie\LaravelData\Casts\EnumCast;
+use Spatie\LaravelData\Support\DataConfig;
+use Spatie\LaravelData\Support\DataContainer;
 
 uses(RefreshDatabase::class);
 
@@ -30,6 +38,10 @@ beforeEach(function (): void {
     Filament::setCurrentPanel(Filament::getPanel('test'));
 
     DataLensPlugin::get()->modelDirectories([dirname(__DIR__, 2) . '/Fixtures/Models']);
+});
+
+afterEach(function (): void {
+    DataContainer::get()->reset();
 });
 
 function definitionValidator(): ReportDefinitionValidator
@@ -107,7 +119,7 @@ function summaryOf(string $groupField, ?string $aggregateField = null): array
         'configuration' => [
             'grouping' => ['columns' => [['field_name' => $groupField]]],
             'aggregations' => $aggregateField === null ? [] : [
-                ['source_column' => $aggregateField, 'function' => 'count', 'label' => 'Total', 'type' => 'number'],
+                ['id' => 'total', 'source_column' => $aggregateField, 'function' => 'count', 'label' => 'Total', 'type' => 'number'],
             ],
         ],
     ]];
@@ -239,14 +251,353 @@ it('refuses a column the report editor classified as calculated in its settings'
         ->toThrow(InvalidReportDefinition::class, 'Calculated columns can\'t be built here yet.');
 });
 
-it('refuses a fallback column under an allowlist', function (): void {
-    $column = [
+function fallbackColumn(array $sources, array $overrides = []): array
+{
+    return [
         'field' => 'fb_title', 'label' => 'Best title', 'type' => 'text', 'classification' => 'fallback',
-        'fallback' => ['sources' => [['field' => 'title']], 'treat_blank_as_missing' => true],
+        'aggregate_function' => null, 'relationship' => null,
+        'fallback' => ['sources' => $sources, 'treat_blank_as_missing' => true],
+        ...$overrides,
     ];
+}
 
-    expect(fn () => definitionValidator()->validate(postDefinition([$column]), new PostFilterAllowlist))
-        ->toThrow(InvalidReportDefinition::class, 'Fallback columns can\'t be built here yet.');
+function nestedPostAllowlist(): ModelFilterAllowlist
+{
+    return new class extends ModelFilterAllowlist
+    {
+        public function model(): string
+        {
+            return Post::class;
+        }
+
+        protected function fieldNames(string $model): array
+        {
+            return match ($model) {
+                Post::class => ['title'],
+                User::class => ['name'],
+                Country::class => ['name'],
+                default => [],
+            };
+        }
+
+        public function relationships(): array
+        {
+            return [
+                'user' => ['model' => User::class, 'label' => 'Author'],
+                'user.country' => ['model' => Country::class, 'label' => 'Country'],
+                'user.posts' => ['model' => Post::class, 'label' => 'Posts'],
+            ];
+        }
+    };
+}
+
+it('accepts a fallback column whose sources are listed', function (array $source): void {
+    expect(definitionValidator()->validateAndCount(
+        postDefinition([fallbackColumn([$source, ['type' => 'literal', 'literal' => 'None']])]),
+        nestedPostAllowlist(),
+    ))->toBeInt();
+})->with([
+    'own field' => [['type' => 'column', 'field' => 'title']],
+    'related field' => [['type' => 'column', 'relationship' => 'user', 'field' => 'name']],
+    'nested field' => [['type' => 'column', 'relationship' => 'user.country', 'field' => 'name']],
+]);
+
+it('accepts a fallback column the report editor saved', function (): void {
+    // The package default, which TestCase empties: settings are stored as strings.
+    config()->set('data.casts', [BackedEnum::class => EnumCast::class]);
+    app()->forgetInstance(DataConfig::class);
+    DataContainer::get()->reset();
+
+    $column = fallbackColumn([['type' => 'column', 'field' => 'title'], ['type' => 'literal', 'literal' => 'None']], [
+        'settings' => ['classification' => 'fallback', 'aggregate_filters' => []],
+        'calculated_expression' => ['operation' => '+', 'leftOperand' => '0', 'rightOperand' => '0'],
+    ]);
+
+    expect(definitionValidator()->validateAndCount(postDefinition([$column]), nestedPostAllowlist()))->toBeInt();
+});
+
+it('refuses a fallback source the allowlist does not list', function (array $source, string $message): void {
+    expect(fn () => definitionValidator()->validate(
+        postDefinition([fallbackColumn([['type' => 'column', 'field' => 'title'], $source])]),
+        nestedPostAllowlist(),
+    ))->toThrow(InvalidReportDefinition::class, $message);
+})->with([
+    'own field' => [['type' => 'column', 'field' => 'content'], 'The column Best title uses Content, which isn\'t available for this report.'],
+    'related field' => [['type' => 'column', 'relationship' => 'user', 'field' => 'email'], 'The column Best title uses User Email, which isn\'t available for this report.'],
+    'nested field' => [['type' => 'column', 'relationship' => 'user.country', 'field' => 'code'], 'The column Best title uses Country Code, which isn\'t available for this report.'],
+    'field with a path in it' => [['type' => 'column', 'field' => 'user.email'], 'The column Best title uses Email, which isn\'t available for this report.'],
+    'relationship' => [['type' => 'column', 'relationship' => 'user.contacts', 'field' => 'name'], 'Related contacts records aren\'t available for this report.'],
+    'custom field' => [['type' => 'column', 'field' => 'custom_fields::secret'], 'The column Best title uses Secret, which isn\'t available for this report.'],
+    'virtual column' => [['type' => 'column', 'field' => 'virtual::secret'], 'The column Best title uses Secret, which isn\'t available for this report.'],
+    'to-many path' => [['type' => 'column', 'relationship' => 'user.posts', 'field' => 'title'], 'The column Best title uses Posts Title, which can have more than one record.'],
+]);
+
+it('checks the listed morph target of a fallback source', function (string $target, bool $allowed): void {
+    $allowlist = new class extends ModelFilterAllowlist
+    {
+        public function model(): string
+        {
+            return Payable::class;
+        }
+
+        protected function fieldNames(string $model): array
+        {
+            return $model === Payable::class ? ['amount'] : ['name'];
+        }
+
+        public function relationships(): array
+        {
+            return ['payeeable@' . PayableTargetA::class => ['model' => PayableTargetA::class, 'label' => 'Target A']];
+        }
+    };
+
+    $definition = postDefinition([fallbackColumn([
+        ['type' => 'column', 'relationship' => 'payeeable@' . $target, 'field' => 'name'],
+        ['type' => 'literal', 'literal' => 'None'],
+    ])], overrides: ['data_model' => Payable::class]);
+
+    $validate = fn () => definitionValidator()->validate($definition, $allowlist);
+
+    $allowed
+        ? expect($validate)->not->toThrow(InvalidReportDefinition::class)
+        : expect($validate)->toThrow(InvalidReportDefinition::class, 'Related payeeable records aren\'t available for this report.');
+})->with([
+    'listed target' => [PayableTargetA::class, true],
+    'other target' => [PayableTargetB::class, false],
+]);
+
+it('refuses a fallback column without two usable sources under an allowlist', function (array $sources): void {
+    $definition = postDefinition([fallbackColumn($sources)]);
+
+    expect(fn () => definitionValidator()->validate($definition, nestedPostAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title needs at least two sources to fall back between.')
+        ->and(fn () => definitionValidator()->validate($definition, null))->not->toThrow(InvalidReportDefinition::class);
+})->with([
+    'one source' => [[['field' => 'title']]],
+    'blank constant' => [[['field' => 'title'], ['type' => 'literal', 'literal' => '  ']]],
+    'column without a field' => [[['field' => 'title'], ['type' => 'column', 'field' => null]]],
+]);
+
+it('refuses an empty source next to two usable ones under an allowlist', function (): void {
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'column', 'field' => null], ['type' => 'literal', 'literal' => 'None']]);
+
+    expect(fn () => definitionValidator()->validate(postDefinition([$column]), nestedPostAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title uses an empty source, which can\'t be read in a fallback column.');
+});
+
+it('refuses a fallback column that is not a fallback everywhere under an allowlist', function (array $overrides): void {
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], $overrides);
+
+    expect(fn () => definitionValidator()->validate(postDefinition([$column]), nestedPostAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title isn\'t a complete fallback column.');
+})->with([
+    'no sources at all' => [['fallback' => null]],
+    'simple column carrying sources' => [['classification' => 'simple', 'field' => 'title']],
+    'fallback only in its settings' => [['classification' => 'simple', 'field' => 'title', 'settings' => ['classification' => ColumnClassification::FALLBACK]]],
+    'settings alone say fallback' => [['classification' => 'simple', 'field' => 'title', 'fallback' => null, 'settings' => ['classification' => ColumnClassification::FALLBACK]]],
+    'settings say simple' => [['settings' => ['classification' => ColumnClassification::SIMPLE]]],
+    'no classification' => [['classification' => null]],
+    'a total too' => [['aggregate_function' => 'count']],
+    'its own relationship' => [['relationship' => 'user']],
+    'no field name' => [['field' => '']],
+]);
+
+it('refuses two different fallback columns under one field name', function (): void {
+    $none = ['type' => 'literal', 'literal' => 'None'];
+
+    expect(fn () => definitionValidator()->validate(postDefinition([
+        fallbackColumn([['field' => 'title'], $none]),
+        fallbackColumn([['relationship' => 'user', 'field' => 'name'], $none], ['label' => 'Best name']),
+    ]), nestedPostAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best name has the same name as another column.');
+});
+
+it('refuses a virtual column source it cannot read, with or without an allowlist', function (array $source, bool $listed): void {
+    $definition = postDefinition([fallbackColumn([$source, ['type' => 'literal', 'literal' => 'None']])], overrides: ['data_model' => PostWithGuardedAttributes::class]);
+    $allowlist = $listed ? fallbackGuardAllowlist(['title', 'virtual::empty']) : null;
+
+    expect(fn () => definitionValidator()->validate($definition, $allowlist))
+        ->toThrow(InvalidReportDefinition::class, 'which can\'t be read in a fallback column.');
+})->with([
+    'related' => [['relationship' => 'user', 'field' => 'virtual::score'], false],
+    'unknown' => [['field' => 'virtual::score'], false],
+    'no expression' => [['field' => 'virtual::empty'], false],
+    'no expression, listed' => [['field' => 'virtual::empty'], true],
+]);
+
+function fallbackGuardAllowlist(array $fields = ['title']): ModelFilterAllowlist
+{
+    return new class($fields) extends ModelFilterAllowlist
+    {
+        public function __construct(private readonly array $listed) {}
+
+        public function model(): string
+        {
+            return PostWithGuardedAttributes::class;
+        }
+
+        protected function fieldNames(string $model): array
+        {
+            return $this->listed;
+        }
+
+        public function relationships(): array
+        {
+            return ['user' => ['model' => User::class, 'label' => 'Author']];
+        }
+    };
+}
+
+it('refuses a fallback column whose own name reaches past its sources', function (array $overrides): void {
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], $overrides);
+
+    expect(fn () => definitionValidator()->validate(postDefinition([$column], overrides: ['data_model' => PostWithGuardedAttributes::class]), fallbackGuardAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title needs a field name of its own');
+})->with([
+    'virtual column with its alias' => [['field' => 'virtual::secret', 'alias' => ['alias' => 'virtual_secret']]],
+    'virtual column' => [['field' => 'virtual::secret']],
+    'custom field' => [['field' => 'custom_fields::secret']],
+    'custom field in its display form' => [['field' => 'custom_fields__secret']],
+    'path' => [['field' => 'user.email']],
+    'JSON path' => [['field' => 'content->secret']],
+    'line break' => [['field' => "fb_a\n"]],
+    'alias that reads an accessor' => [['alias' => ['alias' => 'masked']]],
+    'alias that overwrites the key' => [['alias' => ['alias' => 'id']]],
+    'alias of a virtual column' => [['alias' => ['alias' => 'virtual_secret']]],
+    'alias that becomes the key' => [['alias' => ['alias' => 'Id']]],
+    'alias of a relationship' => [['alias' => ['alias' => 'user']]],
+    'alias with a space' => [['alias' => ['alias' => 'best title']]],
+    'alias with a line break' => [['alias' => ['alias' => "best\n"]]],
+    'path as alias' => [['alias' => ['alias' => 'user.email']]],
+    'custom field as alias' => [['alias' => ['alias' => 'custom_fields__secret']]],
+    'name whose column is an accessor' => [['field' => 'secret']],
+]);
+
+it('accepts an alias of its own on a fallback column', function (): void {
+    PostWithGuardedAttributes::create(['title' => 'Shown', 'content' => 'hidden']);
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], ['alias' => ['alias' => 'best_title']]);
+    $definition = postDefinition([$column], overrides: ['data_model' => PostWithGuardedAttributes::class]);
+
+    expect(definitionValidator()->validateAndCount($definition, fallbackGuardAllowlist()))->toBe(1);
+
+    $report = CustomReport::factory()->create(['data_model' => PostWithGuardedAttributes::class, 'columns' => $definition->toArray()['columns']]);
+
+    expect(app(ReportDataService::class)->getSampleValues($report, 1))->toBe([['Shown']]);
+});
+
+it('refuses a fallback column named like another column', function (string $model, array $other, string $alias, FilterAllowlist $allowlist): void {
+    $column = fallbackColumn([['field' => $model === User::class ? 'name' : 'title'], ['type' => 'literal', 'literal' => 'None']], ['alias' => ['alias' => $alias]]);
+
+    foreach ([[$column, $other], [$other, $column]] as $columns) {
+        expect(fn () => definitionValidator()->validate(postDefinition($columns, overrides: ['data_model' => $model]), $allowlist))
+            ->toThrow(InvalidReportDefinition::class, 'The column Best title has the same name as another column.');
+    }
+})->with([
+    'total' => fn (): array => [
+        User::class,
+        ['field' => 'id', 'label' => 'Posts', 'type' => 'number', 'classification' => 'aggregate', 'relationship' => 'posts', 'aggregate_function' => 'count'],
+        'posts_count',
+        userPostsAllowlist(),
+    ],
+    'fallback' => fn (): array => [
+        PostWithGuardedAttributes::class,
+        fallbackColumn([['type' => 'literal', 'literal' => 'A'], ['type' => 'literal', 'literal' => 'B']], ['label' => 'Best title', 'field' => 'fb_other', 'alias' => ['alias' => 'same']]),
+        'same',
+        fallbackGuardAllowlist(),
+    ],
+]);
+
+it('shows only its sources when a fallback column keeps the name of a real field', function (string $field): void {
+    $post = PostWithGuardedAttributes::create(['title' => 'Shown', 'content' => 'hidden']);
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], ['field' => $field, 'alias' => ['alias' => null]]);
+    $definition = postDefinition([$column], overrides: ['data_model' => PostWithGuardedAttributes::class]);
+
+    expect(definitionValidator()->validateAndCount($definition, fallbackGuardAllowlist()))->toBe(1);
+
+    $report = CustomReport::factory()->create(['data_model' => PostWithGuardedAttributes::class, 'columns' => $definition->toArray()['columns']]);
+    $rows = app(ReportDataService::class)->getData($report)->items();
+
+    expect(array_map(array_values(...), $rows))->toBe([['Shown']])
+        ->and(app(ReportDataService::class)->buildQuery($report)->first()->getKey())->toBe($post->getKey());
+})->with(['content', 'id', 'masked', 'user']);
+
+it('refuses a source the fallback cannot show as a normal column does', function (): void {
+    $column = fallbackColumn([['field' => 'title'], ['field' => 'content']]);
+
+    expect(fn () => definitionValidator()->validate(postDefinition([$column], overrides: ['data_model' => PostWithGuardedAttributes::class]), fallbackGuardAllowlist(['title', 'content'])))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title uses Content, which can\'t be read in a fallback column.');
+});
+
+it('accepts a source the report already reads, and refuses it as a new one', function (): void {
+    $kept = fallbackColumn([['field' => 'title'], ['field' => 'content']]);
+    $new = fallbackColumn([['field' => 'title'], ['field' => 'content']], ['field' => 'fb_other', 'label' => 'Other']);
+    $stored = CustomReport::factory()->create(['data_model' => PostWithGuardedAttributes::class, 'columns' => [$kept]]);
+    $allowlist = fallbackGuardAllowlist(['title', 'content']);
+    $changed = postDefinition([[...$kept, 'label' => 'Renamed'], 'title'], overrides: ['data_model' => PostWithGuardedAttributes::class]);
+
+    expect(definitionValidator()->validateAndCount($changed, $allowlist, stored: $stored))->toBe(0)
+        ->and(fn () => definitionValidator()->validateAndCount($changed, fallbackGuardAllowlist(['title']), stored: $stored))
+        ->toThrow(InvalidReportDefinition::class, 'uses Content, which isn\'t available')
+        ->and(fn () => definitionValidator()->validateAndCount(postDefinition([$new], overrides: ['data_model' => PostWithGuardedAttributes::class]), $allowlist))
+        ->toThrow(InvalidReportDefinition::class, 'uses Content, which can\'t be read in a fallback column.');
+});
+
+it('shows the values of a fallback column in a summary when only some columns are included', function (): void {
+    config()->set('data-lens.included_columns', ['global' => [], 'models' => [Post::class => ['id', 'title']]]);
+    Post::create(['title' => 'First', 'content' => 'Body']);
+    Post::create(['title' => '', 'content' => 'Secret']);
+
+    $values = function (array $overrides, string $group): array {
+        $report = CustomReport::factory()->create(['data_model' => Post::class, 'columns' => [
+            fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], $overrides),
+        ]]);
+        $summary = DataLens::newCustomReportSummaryModel()
+            ->forceFill(['name' => 'By title', 'configuration' => summaryOf($group, $group)[0]['configuration'], 'cache_enabled' => false])
+            ->setRelation('customReport', $report);
+
+        return app(SummaryDataService::class)->getSummaryData($summary)->pluck($group)->all();
+    };
+
+    expect($values([], 'fallback_fb_title'))->toBe(['First', 'None'])
+        ->and($values(['alias' => ['alias' => 'content']], 'content'))->toBe(['NULL']);
+});
+
+it('accepts a summary grouped by a fallback column when only some columns are included', function (?string $allowlisted): void {
+    config()->set('data-lens.included_columns', ['global' => [], 'models' => [Post::class => ['id', 'title']]]);
+    Post::create(['title' => 'First', 'content' => 'Body']);
+
+    $definition = postDefinition(
+        [fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']])],
+        summaries: summaryOf('fallback_fb_title', 'fallback_fb_title'),
+    );
+
+    expect(definitionValidator()->validateAndCount($definition, $allowlisted === null ? null : nestedPostAllowlist()))->toBe(1);
+})->with(['without an allowlist' => null, 'with an allowlist' => 'yes']);
+
+it('still refuses a summary of an excluded column named like a fallback alias', function (): void {
+    config()->set('data-lens.included_columns', ['global' => [], 'models' => [Post::class => ['id', 'title']]]);
+
+    $definition = postDefinition(
+        [fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], ['alias' => ['alias' => 'content']])],
+        summaries: summaryOf('content', 'content'),
+    );
+
+    expect(fn () => definitionValidator()->validate($definition, null))
+        ->toThrow(InvalidReportDefinition::class, 'The summary By author uses Content');
+});
+
+it('accepts a summary grouped by a fallback column under an allowlist', function (): void {
+    Post::create(['title' => 'First', 'content' => 'Body']);
+
+    $definition = postDefinition(
+        [fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']])],
+        summaries: [['id' => null, 'name' => 'By title', 'configuration' => [
+            'grouping' => ['columns' => [['field_name' => 'fallback_fb_title']]],
+            'aggregations' => [['id' => 'total', 'source_column' => 'fallback_fb_title', 'function' => 'count', 'label' => 'Total']],
+        ]]],
+    );
+
+    expect(definitionValidator()->validateAndCount($definition, nestedPostAllowlist()))->toBe(1);
 });
 
 it('refuses a column with filtered totals under an allowlist', function (): void {

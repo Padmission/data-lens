@@ -2,6 +2,9 @@
 
 declare(strict_types=1);
 
+use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Livewire\Livewire;
 use Padmission\DataLens\Enums\ColumnClassification;
 use Padmission\DataLens\Enums\ColumnType;
@@ -123,3 +126,157 @@ test('the fallback modal refuses an excluded source on the field being picked', 
     'excluded relationship' => [['relationship' => 'user', 'field' => 'name'], "This relationship isn't available for this report."],
     'allowed column' => [['field' => 'published_at'], null],
 ]);
+
+function openFallbackModal(array $sources, string $model = Post::class)
+{
+    test()->actingAs(User::factory()->create());
+
+    return Livewire::test(CreateCustomReport::class)
+        ->set('data.name', 'Fallback Report')
+        ->set('data.data_model', $model)
+        ->set('data.columns', fallbackColumnState(['sources' => $sources, 'treat_blank_as_missing' => true]))
+        ->call('mountAction', 'configureFallbackSources', [], ['schemaComponent' => 'form.columns.uuid-fallback']);
+}
+
+function setPickedSource($component, array $source)
+{
+    return $component->set('mountedActions.0.data.sources', [
+        'picked' => ['type' => 'column', 'relationship' => null, 'field' => null, 'literal' => null, ...$source],
+        'last' => ['type' => 'literal', 'relationship' => null, 'field' => null, 'literal' => 'None'],
+    ]);
+}
+
+function openRelationshipPath($component)
+{
+    return $component->call('mountAction', 'configureDeepRelationship', [], ['schemaComponent' => 'mountedActionSchema0.sources.picked.relationship']);
+}
+
+function savedSources($component): array
+{
+    return $component->get('data.columns.uuid-fallback.fallback.sources');
+}
+
+const LAST_SOURCE = ['type' => 'literal', 'literal' => 'None'];
+
+test('the link button builds a nested path and clears only the field', function (): void {
+    $component = setPickedSource(openFallbackModal([['type' => 'column', 'field' => 'title'], LAST_SOURCE]), ['relationship' => 'user', 'field' => 'name']);
+
+    openRelationshipPath($component)
+        ->set('mountedActions.1.data.level2', 'country')
+        ->call('callMountedAction')
+        ->assertHasNoErrors();
+
+    expect($component->get('mountedActions.0.data.sources.picked'))
+        ->toMatchArray(['type' => 'column', 'relationship' => 'user.country', 'field' => null]);
+
+    $component->assertMountedActionModalSee(['Selected: user → country', 'user (+1)'])
+        ->set('mountedActions.0.data.sources.picked.field', 'code')
+        ->call('callMountedAction')
+        ->assertHasNoErrors();
+
+    expect(savedSources($component)[0])->toMatchArray(['relationship' => 'user.country', 'field' => 'code']);
+    $component->assertSee('User.Country.Code');
+});
+
+test('the link button refuses a to-many relation', function (): void {
+    $component = setPickedSource(openFallbackModal([['type' => 'column', 'field' => 'title'], LAST_SOURCE]), ['relationship' => 'user']);
+
+    openRelationshipPath($component)
+        ->set('mountedActions.1.data.level2', 'posts')
+        ->call('callMountedAction')
+        ->assertHasErrors(['mountedActions.1.data.level2']);
+
+    expect($component->get('mountedActions.0.data.sources.picked.relationship'))->toBe('user');
+});
+
+test('a saved nested source survives reopening and saving the modal', function (): void {
+    $saved = ['type' => 'column', 'relationship' => 'user.country', 'field' => 'name', 'literal' => null];
+    $component = openFallbackModal([$saved, LAST_SOURCE])->call('callMountedAction')->assertHasNoErrors();
+
+    expect(savedSources($component)[0])->toEqual($saved);
+});
+
+test('the modal refuses a crafted path', function (string $path, string $field, string $error): void {
+    config()->set('data-lens.columns.max_relationship_depth', 2);
+
+    $component = setPickedSource(openFallbackModal([['type' => 'column', 'field' => 'title'], LAST_SOURCE]), ['relationship' => $path, 'field' => $field])
+        ->call('callMountedAction');
+
+    expect($component->errors()->first('mountedActions.0.data.sources.picked.relationship'))->toBe($error)
+        ->and(savedSources($component)[0]['field'])->toBe('title');
+})->with([
+    'to-many' => ['user.posts', 'title', "This relationship isn't available for this report."],
+    'to-many in the middle' => ['user.posts.user', 'name', "This relationship isn't available for this report."],
+    'not a relation' => ['user.nothing', 'name', "This relationship isn't available for this report."],
+    'too deep' => ['user.country.primaryPost', 'title', 'Choose a relationship path of 2 levels or fewer.'],
+]);
+
+test('a saved source deeper than the limit is kept', function (): void {
+    config()->set('data-lens.columns.max_relationship_depth', 2);
+
+    $saved = ['type' => 'column', 'relationship' => 'user.country.primaryPost', 'field' => 'title', 'literal' => null];
+    $component = openFallbackModal([$saved, LAST_SOURCE])->call('callMountedAction')->assertHasNoErrors();
+
+    expect(savedSources($component)[0])->toEqual($saved);
+});
+
+class FallbackFormShoutCast implements CastsAttributes
+{
+    public function get(Model $model, string $key, mixed $value, array $attributes): string
+    {
+        return strtoupper((string) $value);
+    }
+
+    public function set(Model $model, string $key, mixed $value, array $attributes): string
+    {
+        return (string) $value;
+    }
+}
+
+class FallbackFormPost extends Post
+{
+    protected $table = 'posts';
+
+    protected $casts = ['content' => 'encrypted', 'title' => FallbackFormShoutCast::class];
+
+    public function secondPost(): HasOne
+    {
+        return $this->hasOne(Post::class, 'user_id', 'user_id')->having('title', 'x');
+    }
+}
+
+test('the modal offers only fields a fallback can show', function (): void {
+    $component = openFallbackModal([['type' => 'column', 'field' => 'title'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class);
+
+    setPickedSource($component, ['field' => 'content'])->call('callMountedAction');
+
+    expect($component->errors()->first('mountedActions.0.data.sources.picked.field'))->toBe("This field isn't available for this report.")
+        ->and(savedSources($component)[0]['field'])->toBe('title');
+});
+
+test('the modal offers a field with a class cast', function (): void {
+    $component = openFallbackModal([['type' => 'column', 'field' => 'published_at'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class);
+
+    setPickedSource($component, ['field' => 'title'])->call('callMountedAction');
+
+    expect($component->errors()->all())->toBe([])
+        ->and(savedSources($component)[0]['field'])->toBe('title');
+});
+
+test('the modal keeps a saved field a fallback cannot show', function (): void {
+    $component = openFallbackModal([['type' => 'column', 'field' => 'content'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class)
+        ->call('callMountedAction');
+
+    expect($component->errors()->all())->toBe([])
+        ->and(savedSources($component)[0]['field'])->toBe('content');
+});
+
+test('the modal says so when a path has state a fallback cannot follow', function (): void {
+    $component = openFallbackModal([['type' => 'column', 'field' => 'title'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class);
+
+    setPickedSource($component, ['relationship' => 'secondPost', 'field' => 'title'])->call('callMountedAction');
+
+    expect($component->errors()->all())->toContain("This relationship can't be used in a fallback column. Choose another one.")
+        ->and(savedSources($component)[0]['field'])->toBe('title')
+        ->and(savedSources($component)[0]['relationship'] ?? null)->toBeNull();
+});

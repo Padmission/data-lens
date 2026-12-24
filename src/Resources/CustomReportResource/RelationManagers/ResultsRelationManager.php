@@ -18,7 +18,6 @@ use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Padmission\DataLens\Builder\InvalidReportDefinition;
@@ -31,6 +30,7 @@ use Padmission\DataLens\Models\DataLensExport;
 use Padmission\DataLens\Resources\CustomReportResource;
 use Padmission\DataLens\Services\ReportDataService;
 use Padmission\DataLens\Services\StreamingExportWriter;
+use Padmission\DataLens\Support\SchemaColumnInspector;
 use Padmission\DataLens\Support\Utils;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -83,16 +83,7 @@ class ResultsRelationManager extends BaseRelationManager
 
     protected function getDefaultSortColumn(CustomReport $report): ?string
     {
-        $modelInstance = new $report->data_model;
-        $columns = Schema::connection(DataLens::resolveConnectionFor($modelInstance))
-            ->getColumnListing($modelInstance->getTable());
-
-        $primaryKey = $modelInstance->getKeyName();
-        if ($primaryKey && in_array($primaryKey, $columns)) {
-            return $primaryKey;
-        }
-
-        return $columns[0] ?? null;
+        return SchemaColumnInspector::defaultSortColumn(new $report->data_model);
     }
 
     public function showsExportProgress(): bool

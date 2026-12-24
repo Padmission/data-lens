@@ -690,11 +690,7 @@ class FormColumnsBuilder
 
                     return $relationship
                         ? __('data-lens::data-lens.columns.selected_relationship', [
-                            'relationship' => collect(RelationshipPathSegment::decodedPath($relationship))
-                                ->map(fn (array $segment): string => $segment[1] !== null
-                                    ? $segment[0] . ' → ' . class_basename($segment[1])
-                                    : $segment[0])
-                                ->implode(' → '),
+                            'relationship' => RelationshipPathSegment::describe($relationship),
                         ])
                         : __('data-lens::data-lens.columns.select_relationship_placeholder');
                 })
@@ -704,25 +700,7 @@ class FormColumnsBuilder
                     $this->aggregateConfigAction->build(),
                 ])
                 ->options(fn (Get $get): array => $this->getFilteredRelationships($get, $modelClass))
-                ->getOptionLabelUsing(function ($value): string {
-                    if (! $value) {
-                        return '';
-                    }
-
-                    $parts = explode('.', (string) $value);
-                    [$firstRelationship, $morphTarget] = RelationshipPathSegment::decodeSegment($parts[0]);
-                    $additionalLevels = count($parts) - 1;
-
-                    $base = $morphTarget !== null
-                        ? $firstRelationship . ' → ' . class_basename($morphTarget)
-                        : $firstRelationship;
-
-                    if ($additionalLevels === 0) {
-                        return $base;
-                    }
-
-                    return $base . ' (+' . $additionalLevels . ')';
-                })
+                ->getOptionLabelUsing(fn (mixed $value): string => RelationshipPathSegment::shortLabel((string) $value))
                 ->rules(ColumnValidationRules::relationshipRules())
                 ->rule(fn (Get $get): Closure => function (string $attribute, mixed $value, Closure $fail) use ($get, $modelClass): void {
                     if (! is_string($value) || $value === '') {
