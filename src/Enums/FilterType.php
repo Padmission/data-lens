@@ -37,7 +37,7 @@ enum FilterType: string implements HasLabel
     public function getConditions(): array
     {
         return match ($this) {
-            FilterType::TEXT => [
+            self::TEXT => [
                 TextCondition::EQUALS->value => __('data-lens::data-lens.enums.conditions.text.equals'),
                 TextCondition::NOT_EQUALS->value => __('data-lens::data-lens.enums.conditions.text.not_equals'),
                 TextCondition::CONTAINS->value => __('data-lens::data-lens.enums.conditions.text.contains'),
@@ -47,7 +47,7 @@ enum FilterType: string implements HasLabel
                 TextCondition::IS_EMPTY->value => __('data-lens::data-lens.enums.conditions.text.is_empty'),
                 TextCondition::IS_NOT_EMPTY->value => __('data-lens::data-lens.enums.conditions.text.is_not_empty'),
             ],
-            FilterType::NUMBER => [
+            self::NUMBER => [
                 NumberCondition::EQUALS->value => __('data-lens::data-lens.enums.conditions.number.equals'),
                 NumberCondition::NOT_EQUALS->value => __('data-lens::data-lens.enums.conditions.number.not_equals'),
                 NumberCondition::GREATER_THAN->value => __('data-lens::data-lens.enums.conditions.number.greater_than'),
@@ -59,7 +59,7 @@ enum FilterType: string implements HasLabel
                 NumberCondition::IS_NULL->value => __('data-lens::data-lens.enums.conditions.number.is_null'),
                 NumberCondition::IS_NOT_NULL->value => __('data-lens::data-lens.enums.conditions.number.is_not_null'),
             ],
-            FilterType::DATE => [
+            self::DATE => [
                 DateCondition::EQUALS->value => __('data-lens::data-lens.enums.conditions.date.equals'),
                 DateCondition::NOT_EQUALS->value => __('data-lens::data-lens.enums.conditions.date.not_equals'),
                 DateCondition::BEFORE->value => __('data-lens::data-lens.enums.conditions.date.before'),
@@ -81,19 +81,19 @@ enum FilterType: string implements HasLabel
                 DateCondition::IS_NULL->value => __('data-lens::data-lens.enums.conditions.date.is_null'),
                 DateCondition::IS_NOT_NULL->value => __('data-lens::data-lens.enums.conditions.date.is_not_null'),
             ],
-            FilterType::BOOLEAN => [
+            self::BOOLEAN => [
                 BooleanCondition::IS_TRUE->value => __('data-lens::data-lens.enums.conditions.boolean.is_true'),
                 BooleanCondition::IS_FALSE->value => __('data-lens::data-lens.enums.conditions.boolean.is_false'),
                 BooleanCondition::IS_NULL->value => __('data-lens::data-lens.enums.conditions.boolean.is_null'),
                 BooleanCondition::IS_NOT_NULL->value => __('data-lens::data-lens.enums.conditions.boolean.is_not_null'),
             ],
-            FilterType::SELECT => [
+            self::SELECT => [
                 SelectCondition::IN->value => __('data-lens::data-lens.enums.conditions.select.in'),
                 SelectCondition::NOT_IN->value => __('data-lens::data-lens.enums.conditions.select.not_in'),
                 SelectCondition::IS_NULL->value => __('data-lens::data-lens.enums.conditions.select.is_null'),
                 SelectCondition::IS_NOT_NULL->value => __('data-lens::data-lens.enums.conditions.select.is_not_null'),
             ],
-            FilterType::AGGREGATE => [
+            self::AGGREGATE => [
                 NumberCondition::EQUALS->value => __('data-lens::data-lens.enums.conditions.aggregate.equals'),
                 NumberCondition::NOT_EQUALS->value => __('data-lens::data-lens.enums.conditions.aggregate.not_equals'),
                 NumberCondition::GREATER_THAN->value => __('data-lens::data-lens.enums.conditions.aggregate.greater_than'),
@@ -103,7 +103,7 @@ enum FilterType: string implements HasLabel
                 NumberCondition::BETWEEN->value => __('data-lens::data-lens.enums.conditions.aggregate.between'),
                 NumberCondition::NOT_BETWEEN->value => __('data-lens::data-lens.enums.conditions.aggregate.not_between'),
             ],
-            FilterType::CALCULATED_FIELD => [
+            self::CALCULATED_FIELD => [
                 NumberCondition::EQUALS->value => __('data-lens::data-lens.enums.conditions.calculated_field.equals'),
                 NumberCondition::NOT_EQUALS->value => __('data-lens::data-lens.enums.conditions.calculated_field.not_equals'),
                 NumberCondition::GREATER_THAN->value => __('data-lens::data-lens.enums.conditions.calculated_field.greater_than'),
