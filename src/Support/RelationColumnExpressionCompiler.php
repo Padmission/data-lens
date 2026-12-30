@@ -593,6 +593,18 @@ class RelationColumnExpressionCompiler
             $lost[] = 'orders';
         }
 
+        if (self::readsSubQuery($query)) {
+            $lost[] = 'from';
+        }
+
+        if ($query->limit === 0) {
+            $lost[] = 'limit';
+        }
+
+        if ($query->distinct && ! empty($query->offset)) {
+            $lost[] = 'distinct';
+        }
+
         if ($lost === []) {
             return true;
         }
@@ -621,7 +633,29 @@ class RelationColumnExpressionCompiler
             }
         }
 
-        return collect($query->orders ?? [])->contains(fn (array $order): bool => in_array($order['column'] ?? null, $aliases, true));
+        if ($aliases === []) {
+            return false;
+        }
+
+        $namesAlias = '/(?<![\w.`"])[`"]?(?:' . implode('|', $aliases) . ')\b/i';
+
+        return collect($query->orders ?? [])->contains(function (array $order) use ($aliases, $namesAlias, $query): bool {
+            $column = $order['sql'] ?? $order['column'] ?? null;
+
+            if ($column instanceof ExpressionContract) {
+                $column = $column->getValue($query->getGrammar());
+            } elseif (! isset($order['sql'])) {
+                return in_array($column, $aliases, true);
+            }
+
+            return preg_match($namesAlias, (string) $column) === 1;
+        });
+    }
+
+    private static function readsSubQuery(Builder $query): bool
+    {
+        return $query->from instanceof ExpressionContract
+            && str_starts_with(ltrim((string) $query->from->getValue($query->getGrammar())), '(');
     }
 
     /**

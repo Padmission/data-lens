@@ -163,6 +163,40 @@ class RelationStateUser extends User
             ->orderByDesc('contacts.id');
     }
 
+    public function chosenRowsContact(): HasOne
+    {
+        return $this->hasOne(RelationStateContact::class, 'user_id')
+            ->fromSub(DB::table('contacts')->where('name', 'First'), 'contacts')
+            ->join('users as owners', 'owners.id', '=', 'contacts.user_id')
+            ->select('contacts.*');
+    }
+
+    public function noRowsContact(): HasOne
+    {
+        return $this->hasOne(RelationStateHiddenContact::class, 'user_id')
+            ->join('users as owners', 'owners.id', '=', 'contacts.user_id')
+            ->select('contacts.*');
+    }
+
+    public function secondDistinctContact(): HasOne
+    {
+        return $this->hasOne(RelationStateContact::class, 'user_id')
+            ->join('contacts as others', 'others.user_id', '=', 'contacts.user_id')
+            ->distinct()
+            ->orderBy('contacts.id')
+            ->offset(1)
+            ->select('contacts.*');
+    }
+
+    public function rawAliasOrderedContact(): HasOne
+    {
+        return $this->hasOne(RelationStateContact::class, 'user_id')
+            ->join('users as owners', 'owners.id', '=', 'contacts.user_id')
+            ->select('contacts.*')
+            ->selectRaw('length(contacts.name) as name_length')
+            ->orderByRaw('name_length desc');
+    }
+
     public function secondGroupedContact(): HasOne
     {
         return $this->newestGroupedContact()->offset(1);
@@ -219,6 +253,16 @@ class RelationStateRawContact extends RelationStateContact
     protected static function booted(): void
     {
         static::addGlobalScope('raw', fn (Builder $query): Builder => $query->whereRaw("contacts.name = 'Second'"));
+    }
+}
+
+class RelationStateHiddenContact extends RelationStateContact
+{
+    protected $table = 'contacts';
+
+    protected static function booted(): void
+    {
+        static::addGlobalScope('hidden', fn (Builder $query): Builder => $query->limit(0));
     }
 }
 
@@ -443,6 +487,10 @@ it('refuses a relation whose extra state would be lost', function (string $model
     'a report record without its key column' => [RelationStateKeylessContact::class, 'rawAbove'],
     'a group ordered by a total' => [RelationStateUser::class, 'busiestContact'],
     'an offset over groups' => [RelationStateUser::class, 'secondGroupedContact'],
+    'rows read from a subquery' => [RelationStateUser::class, 'chosenRowsContact'],
+    'a scope that leaves no rows' => [RelationStateUser::class, 'noRowsContact'],
+    'an offset over distinct rows' => [RelationStateUser::class, 'secondDistinctContact'],
+    'raw ordering on a selected name' => [RelationStateUser::class, 'rawAliasOrderedContact'],
 ]);
 
 it('reads the row Eloquent resolves through a has-one-through', function (string $path): void {
