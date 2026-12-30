@@ -153,11 +153,15 @@ class RelationColumnExpressionCompiler
                     && (($subQuery === null && ! $hidesParent) || self::canStandUnderAlias($currentModel)))) {
                 $relatedField = self::readableField($relatedModel, $isLast ? $field : null);
 
-                if ($relatedField === null) {
+                if ($relatedField === null || (! $isLast && ! SchemaColumnInspector::tableHasColumn($relatedModel, $relatedField))) {
                     return null;
                 }
 
                 $resolved = self::resolveRow($subQuery, $currentModel, $relation, $segment, $previousAlias, $relatedModel, $alias, $relatedField, $isLast, $hidesParent && (self::isOneOfMany($relation) || self::canStandUnderAlias($currentModel)));
+
+                if ($resolved === null || ! self::hasStoredKeys($currentModel, $relation, $relatedModel)) {
+                    return null;
+                }
 
                 if (! $resolved instanceof Builder) {
                     return $resolved;
@@ -172,7 +176,8 @@ class RelationColumnExpressionCompiler
             }
 
             if (! self::hasOnlyExpressibleQueryState($relationQuery, $segment, 'relation')
-                || ! self::hasOnlyExpressibleQueryState($scopedQuery, $relatedModel::class, 'global scope')) {
+                || ! self::hasOnlyExpressibleQueryState($scopedQuery, $relatedModel::class, 'global scope')
+                || ! self::hasStoredKeys($currentModel, $relation, $relatedModel)) {
                 return null;
             }
 
@@ -232,6 +237,11 @@ class RelationColumnExpressionCompiler
             // the same name, so the outer row is read again under an alias.
             $parentTable = self::BASE_ALIAS;
             $key = $currentModel->getKeyName();
+
+            if (! SchemaColumnInspector::tableHasColumn($currentModel, $key)) {
+                return null;
+            }
+
             $subQuery = $relatedModel->getConnection()
                 ->table($currentModel->getTable() . ' as ' . $parentTable)
                 ->whereColumn("{$parentTable}.{$key}", "{$currentModel->getTable()}.{$key}");
@@ -360,7 +370,12 @@ class RelationColumnExpressionCompiler
 
         $relationQuery = $relation->getQuery()->getQuery();
 
-        if (! self::hasOnlyExpressibleQueryState($relationQuery, $relation::class, 'relation', ['havings', 'unions'])) {
+        // Without its grouping a relation still gives the same first row, unless raw SQL orders
+        // it by a total or an offset skips groups.
+        $needsGroups = ! empty($relationQuery->offset)
+            || collect($relationQuery->orders)->contains(fn (array $order): bool => isset($order['sql']) || ($order['column'] ?? null) instanceof ExpressionContract);
+
+        if (! self::hasOnlyExpressibleQueryState($relationQuery, $relation::class, 'relation', ['havings', 'unions', ...$needsGroups ? ['groups'] : []])) {
             return null;
         }
 
@@ -907,6 +922,38 @@ class RelationColumnExpressionCompiler
         }
 
         throw new UnsupportedRelationException($relation::class);
+    }
+
+    /**
+     * A relation can name a key a table does not have, and one unknown column in the
+     * report's own SQL makes the whole report fail.
+     */
+    private static function hasStoredKeys(Model $currentModel, Relation $relation, Model $relatedModel): bool
+    {
+        $keys = match (true) {
+            $relation instanceof BelongsTo => [
+                [$currentModel, $relation->getForeignKeyName()],
+                [$relatedModel, $relation->getOwnerKeyName() ?? $relatedModel->getKeyName()],
+            ],
+            $relation instanceof HasOne, $relation instanceof MorphOne => [
+                [$currentModel, $relation->getLocalKeyName()],
+                [$relatedModel, $relation->getForeignKeyName()],
+            ],
+            // A subclass can cross more tables, and a key that names its table can belong to any joined one.
+            $relation::class === HasOneThrough::class => array_filter([
+                [$currentModel, $relation->getLocalKeyName()],
+                [$relation->getParent(), $relation->getFirstKeyName()],
+                [$relation->getParent(), $relation->getSecondLocalKeyName()],
+                [$relatedModel, $relation->getForeignKeyName()],
+            ], fn (array $key): bool => ! str_contains($key[1], '.')),
+            default => [],
+        };
+
+        if ($relation instanceof MorphTo || $relation instanceof MorphOne) {
+            $keys[] = [$relation instanceof MorphTo ? $currentModel : $relatedModel, $relation->getMorphType()];
+        }
+
+        return collect($keys)->every(fn (array $key): bool => SchemaColumnInspector::tableHasColumn(...$key));
     }
 
     /**

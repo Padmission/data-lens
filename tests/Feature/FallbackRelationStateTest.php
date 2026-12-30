@@ -33,7 +33,7 @@ class RelationStateTwoTablesThrough extends HasOneThrough
     protected function performJoin(?Builder $query = null): void
     {
         ($query ?? $this->query)
-            ->join('posts', 'posts.id', '=', $this->getQualifiedFarKeyName())
+            ->join('posts', 'posts.id', '=', 'contacts.parent_id')
             ->join('users', fn (JoinClause $join) => $join->on('users.id', '=', 'posts.user_id')->where('users.email', '<>', 'nobody@example.test'));
     }
 }
@@ -139,6 +139,34 @@ class RelationStateUser extends User
     {
         return $this->hasOne(RelationStateSortedContact::class, 'user_id')->orderBy('phone');
     }
+
+    public function newestKeylessContact(): HasOne
+    {
+        return $this->hasOne(RelationStateKeylessContact::class, 'user_id')->latest('id');
+    }
+
+    public function busiestContact(): HasOne
+    {
+        return $this->hasOne(RelationStateContact::class, 'user_id')
+            ->leftJoin('contacts as children', 'children.parent_id', '=', 'contacts.id')
+            ->groupBy('contacts.id')
+            ->orderByRaw('count(children.id) desc')
+            ->select('contacts.*');
+    }
+
+    public function newestGroupedContact(): HasOne
+    {
+        return $this->hasOne(RelationStateContact::class, 'user_id')
+            ->join('users as owners', 'owners.id', '=', 'contacts.user_id')
+            ->select('contacts.*', 'contacts.id as contact_key')
+            ->groupBy('contact_key')
+            ->orderByDesc('contacts.id');
+    }
+
+    public function secondGroupedContact(): HasOne
+    {
+        return $this->newestGroupedContact()->offset(1);
+    }
 }
 
 class RelationStateContact extends Contact
@@ -192,6 +220,13 @@ class RelationStateRawContact extends RelationStateContact
     {
         static::addGlobalScope('raw', fn (Builder $query): Builder => $query->whereRaw("contacts.name = 'Second'"));
     }
+}
+
+class RelationStateKeylessContact extends RelationStateContact
+{
+    protected $table = 'contacts';
+
+    protected $primaryKey = 'missing_id';
 }
 
 class RelationStateSelectingContact extends RelationStateContact
@@ -277,6 +312,12 @@ class RelationStateCountry extends Country
             ->orderByDesc('contacts.id');
     }
 
+    public function keyOnMiddleTableContact(): HasOneThrough
+    {
+        return (new RelationStateTwoTablesThrough((new RelationStateContact)->newQuery(), $this, new RelationStateUser, 'country_id', 'title', 'id', 'id'))
+            ->orderByDesc('contacts.id');
+    }
+
     public function latestJoinedContact(): HasOneThrough
     {
         return $this->hasOneThrough(RelationStateContact::class, RelationStateUser::class, 'country_id', 'user_id')
@@ -298,6 +339,19 @@ class RelationStateCountry extends Country
             ->join('users as authors', fn (JoinClause $join) => $join->on('authors.id', '=', 'posts.user_id')->where('authors.name', 'User B'))
             ->joinSub(DB::table('contacts')->select('id')->where('phone', '2'), 'chosen', 'chosen.id', '=', 'contacts.id')
             ->where('contacts.name', '<>', 'nobody')
+            ->select('contacts.*');
+    }
+
+    public function qualifiedKeysContact(): HasOneThrough
+    {
+        return $this->hasOneThrough(RelationStateContact::class, RelationStateUser::class, 'users.country_id', 'contacts.user_id', 'id', 'id')
+            ->orderByDesc('contacts.id');
+    }
+
+    public function joinedTableKeyContact(): HasOneThrough
+    {
+        return $this->hasOneThrough(RelationStateContact::class, RelationStateUser::class, 'homes.id', 'user_id')
+            ->join('countries as homes', 'homes.id', '=', 'users.country_id')
             ->select('contacts.*');
     }
 
@@ -376,7 +430,7 @@ it('reads the row Eloquent resolves when the relation comes first', function (st
 })->with([
     'newestContact.above', 'lastByNameContact', 'latestSelectingContact', 'rawContact', 'rawFilteredContact',
     'rawFilteredContact.owner', 'rawInsideExistsContact', 'expressionContact', 'rawScopedContact', 'joinedLatestContact',
-    'selfJoinedLatestContact', 'selfJoinedLatestContact.owner', 'secondContact',
+    'selfJoinedLatestContact', 'selfJoinedLatestContact.owner', 'secondContact', 'newestGroupedContact',
 ]);
 
 it('refuses a relation whose extra state would be lost', function (string $model, string $path): void {
@@ -385,13 +439,21 @@ it('refuses a relation whose extra state would be lost', function (string $model
 })->with([
     'having' => [RelationStateContact::class, 'owner.havingContact'],
     'having on the first relation' => [RelationStateUser::class, 'havingContact'],
+    'a middle record without its key column' => [RelationStateUser::class, 'newestKeylessContact.owner'],
+    'a report record without its key column' => [RelationStateKeylessContact::class, 'rawAbove'],
+    'a group ordered by a total' => [RelationStateUser::class, 'busiestContact'],
+    'an offset over groups' => [RelationStateUser::class, 'secondGroupedContact'],
 ]);
 
-it('reads the row Eloquent resolves through a has-one-through with an extra join', function (): void {
+it('reads the row Eloquent resolves through a has-one-through', function (string $path): void {
     seedRelationState();
 
-    expectSameRowsAsEloquent(RelationStateCountry::class, 'joinedContact', 'name');
-});
+    expectSameRowsAsEloquent(RelationStateCountry::class, $path, 'id');
+})->with([
+    'with an extra join' => 'joinedContact',
+    'with keys that name their table' => 'qualifiedKeysContact',
+    'with a key on a table it joins itself' => 'joinedTableKeyContact',
+]);
 
 it('reads the row Eloquent resolves through more than one table', function (string $model, string $path): void {
     seedRelationState();
@@ -408,6 +470,7 @@ it('reads the row Eloquent resolves through more than one table', function (stri
 })->with([
     'alone' => [RelationStateCountry::class, 'deepContact'],
     'last' => [RelationStateContact::class, 'owner.home.deepContact'],
+    'with a key on the table in the middle' => [RelationStateCountry::class, 'keyOnMiddleTableContact'],
     'first, then on' => [RelationStateCountry::class, 'deepContact.owner'],
     'with extra joins' => [RelationStateCountry::class, 'joinedDeepContact'],
     'with extra joins, last' => [RelationStateUser::class, 'home.joinedDeepContact'],

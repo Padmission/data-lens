@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Livewire\Livewire;
+use Padmission\DataLens\Concerns\HasDataLensMorphTargets;
 use Padmission\DataLens\Enums\ColumnClassification;
 use Padmission\DataLens\Enums\ColumnType;
 use Padmission\DataLens\Resources\CustomReportResource\Pages\CreateCustomReport;
+use Padmission\DataLens\Tests\Fixtures\Models\Contact;
 use Padmission\DataLens\Tests\Fixtures\Models\Post;
 use Padmission\DataLens\Tests\Fixtures\Models\User;
 
@@ -235,6 +241,8 @@ class FallbackFormShoutCast implements CastsAttributes
 
 class FallbackFormPost extends Post
 {
+    use HasDataLensMorphTargets;
+
     protected $table = 'posts';
 
     protected $casts = ['content' => 'encrypted', 'title' => FallbackFormShoutCast::class];
@@ -242,6 +250,71 @@ class FallbackFormPost extends Post
     public function secondPost(): HasOne
     {
         return $this->hasOne(Post::class, 'user_id', 'user_id')->having('title', 'x');
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'missing_id');
+    }
+
+    public function sequel(): HasOne
+    {
+        return $this->hasOne(Post::class, 'missing_id');
+    }
+
+    public function latestSequel(): HasOne
+    {
+        return $this->hasOne(Post::class, 'missing_id')->latestOfMany();
+    }
+
+    public function sibling(): HasOne
+    {
+        return $this->hasOne(Post::class, 'user_id', 'missing_id');
+    }
+
+    public function pinnedPost(): MorphOne
+    {
+        return $this->morphOne(Post::class, 'pinned', 'missing_type', 'user_id');
+    }
+
+    public function subject(): MorphTo
+    {
+        return $this->morphTo('subject', 'missing_type', 'user_id');
+    }
+
+    public static function dataLensMorphTargets(): array
+    {
+        return ['subject' => [User::class]];
+    }
+
+    public function editor(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'user_id', 'missing_id');
+    }
+
+    public function throughUser(string $firstKey = 'id', string $secondKey = 'user_id', string $localKey = 'user_id', string $secondLocalKey = 'id'): HasOneThrough
+    {
+        return $this->hasOneThrough(Contact::class, User::class, $firstKey, $secondKey, $localKey, $secondLocalKey);
+    }
+
+    public function throughFirstKey(): HasOneThrough
+    {
+        return $this->throughUser(firstKey: 'missing_id');
+    }
+
+    public function throughSecondKey(): HasOneThrough
+    {
+        return $this->throughUser(secondKey: 'missing_id');
+    }
+
+    public function throughLocalKey(): HasOneThrough
+    {
+        return $this->throughUser(localKey: 'missing_id');
+    }
+
+    public function throughSecondLocalKey(): HasOneThrough
+    {
+        return $this->throughUser(secondLocalKey: 'missing_id');
     }
 }
 
@@ -271,12 +344,25 @@ test('the modal keeps a saved field a fallback cannot show', function (): void {
         ->and(savedSources($component)[0]['field'])->toBe('content');
 });
 
-test('the modal says so when a path has state a fallback cannot follow', function (): void {
+test('the modal says so when a fallback cannot follow a path', function (string $path, string $field): void {
     $component = openFallbackModal([['type' => 'column', 'field' => 'title'], ['type' => 'literal', 'literal' => 'None']], FallbackFormPost::class);
 
-    setPickedSource($component, ['relationship' => 'secondPost', 'field' => 'title'])->call('callMountedAction');
+    setPickedSource($component, ['relationship' => $path, 'field' => $field])->call('callMountedAction');
 
     expect($component->errors()->all())->toContain("This relationship can't be used in a fallback column. Choose another one.")
         ->and(savedSources($component)[0]['field'])->toBe('title')
         ->and(savedSources($component)[0]['relationship'] ?? null)->toBeNull();
-});
+})->with([
+    'state that would be lost' => ['secondPost', 'title'],
+    'a key its own table does not have' => ['reviewer', 'name'],
+    'a key the related table does not have' => ['sequel', 'title'],
+    'a one-of-many on a key the related table does not have' => ['latestSequel', 'title'],
+    'a local key its own table does not have' => ['sibling', 'title'],
+    'an owner key the related table does not have' => ['editor', 'name'],
+    'a morph type the related table does not have' => ['pinnedPost', 'title'],
+    'a morph type its own table does not have' => ['subject@' . User::class, 'name'],
+    'a through relation without its first key' => ['throughFirstKey', 'name'],
+    'a through relation without its second key' => ['throughSecondKey', 'name'],
+    'a through relation without its local key' => ['throughLocalKey', 'name'],
+    'a through relation without its second local key' => ['throughSecondLocalKey', 'name'],
+]);
