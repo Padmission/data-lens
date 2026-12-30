@@ -163,6 +163,19 @@ it('keeps every column when two columns read the same field', function (): void 
         ->and($description->sampleRows[0]['title__2'])->toBe('Hello');
 });
 
+it('samples the first rows the report page shows', function (): void {
+    foreach (['First', 'Second', 'Third'] as $title) {
+        Post::factory()->create(['title' => $title]);
+    }
+
+    DB::enableQueryLog();
+    $rows = app(ReportDataService::class)->getSampleValues(inspectorPostReport(['title' => 'Title']), 2);
+    $queries = array_column(DB::getQueryLog(), 'query');
+
+    expect($rows)->toBe([['First'], ['Second']])
+        ->and(end($queries))->toContain('order by `posts`.`id` asc limit 2');
+});
+
 it('keeps a column whose own field name looks like a repeated key', function (): void {
     $this->partialMock(ReportDataService::class, function ($mock): void {
         $mock->shouldReceive('getCount')->andReturn(1);

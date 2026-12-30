@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Support\Facades\Log;
 use Padmission\DataLens\Exceptions\UnsupportedRelationException;
 use Padmission\DataLens\Services\ModelService;
+use Padmission\DataLens\Services\SafeIdentifierEscaper;
 use Throwable;
 
 /**
@@ -33,10 +34,14 @@ use Throwable;
  */
 class CustomFieldExpressionCompiler
 {
+    /**
+     * @param  CompiledExpression|null  $ownerKey  the key of the related row to read, when the caller already resolved the path to one row
+     */
     public static function compile(
         Model $baseModel,
         string $field,
         ?string $relationship = null,
+        ?CompiledExpression $ownerKey = null,
     ): ?CompiledExpression {
         if (! ModelService::isCustomField($field)) {
             return null;
@@ -47,7 +52,7 @@ class CustomFieldExpressionCompiler
         }
 
         try {
-            return self::build($baseModel, $field, $relationship);
+            return self::build($baseModel, $field, $relationship, $ownerKey);
         } catch (Throwable $e) {
             Log::warning('DataLens: could not compile custom field expression', [
                 'field' => $field,
@@ -59,7 +64,7 @@ class CustomFieldExpressionCompiler
         }
     }
 
-    private static function build(Model $baseModel, string $field, ?string $relationship): ?CompiledExpression
+    private static function build(Model $baseModel, string $field, ?string $relationship, ?CompiledExpression $ownerKey): ?CompiledExpression
     {
         // Keep the morph-target encoding: stripping it here made the compiler
         // resolve a MorphTo via getRelated() with no branch context, which
@@ -82,9 +87,11 @@ class CustomFieldExpressionCompiler
 
         $customFieldIds = ModelService::getCustomFieldIds($owner, $field);
 
-        $subQuery = $segments === []
-            ? self::directSubQuery($baseModel, $customField, $customFieldIds)
-            : self::relationSubQuery($baseModel, $segments, $customField, $customFieldIds);
+        $subQuery = match (true) {
+            $segments === [] => self::directSubQuery($baseModel, $customField, $customFieldIds),
+            $ownerKey instanceof CompiledExpression => self::ownerKeySubQuery($ownerKey, $customField, $customFieldIds),
+            default => self::relationSubQuery($baseModel, $segments, $customField, $customFieldIds),
+        };
 
         if ($subQuery === null) {
             return null;
@@ -117,6 +124,21 @@ class CustomFieldExpressionCompiler
             ->select($customField->getValueColumn())
             ->whereIn("{$valuesTable}.custom_field_id", $customFieldIds)
             ->whereColumn("{$valuesTable}.entity_id", "{$table}.{$key}")
+            ->orderBy("{$valuesTable}.custom_field_id")
+            ->limit(1);
+    }
+
+    /**
+     * @param  array<int, int>  $customFieldIds
+     */
+    private static function ownerKeySubQuery(CompiledExpression $ownerKey, mixed $customField, array $customFieldIds)
+    {
+        $valuesTable = self::valuesTable($customField);
+
+        return $customField->values()->getRelated()->newQuery()
+            ->select($customField->getValueColumn())
+            ->whereIn("{$valuesTable}.custom_field_id", $customFieldIds)
+            ->whereRaw(SafeIdentifierEscaper::buildColumnReference('entity_id', $valuesTable) . ' = ' . $ownerKey->sql, $ownerKey->bindings)
             ->orderBy("{$valuesTable}.custom_field_id")
             ->limit(1);
     }
@@ -186,7 +208,7 @@ class CustomFieldExpressionCompiler
                 $aliased,
                 "{$previousTable}.{$relation->getForeignKeyName()}",
                 '=',
-                "{$alias}." . (new $morphTarget)->getKeyName(),
+                "{$alias}." . ($relation->getOwnerKeyName() ?? (new $morphTarget)->getKeyName()),
             )->where("{$previousTable}.{$relation->getMorphType()}", (new $morphTarget)->getMorphClass());
 
             return;

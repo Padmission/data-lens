@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Padmission\DataLens\Support;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
 use Padmission\DataLens\Data\FallbackDefinition;
 use Padmission\DataLens\Data\FallbackSourceData;
 use Padmission\DataLens\Enums\ColumnType;
 use Padmission\DataLens\Services\ModelService;
 use Padmission\DataLens\Services\SafeIdentifierEscaper;
+use Throwable;
 
 /**
  * Compiles an ordered source list into a COALESCE expression.
@@ -18,14 +20,15 @@ use Padmission\DataLens\Services\SafeIdentifierEscaper;
  * is not NULL wins. When treatBlankAsMissing is set, text sources are wrapped
  * in NULLIF(TRIM(x), '') so that an empty string counts as missing — which is
  * what "blank" means to a report reader, and what plain COALESCE does not do.
+ * In a text column each source also shows its label, see FallbackSourceDisplay.
  */
 class FallbackExpressionCompiler
 {
-    private const string DRIVER_MYSQL = 'mysql';
+    public const string DRIVER_MYSQL = 'mysql';
 
     private const string DRIVER_MARIADB = 'mariadb';
 
-    private const string DRIVER_PGSQL = 'pgsql';
+    public const string DRIVER_PGSQL = 'pgsql';
 
     private const string DRIVER_SQLITE = 'sqlite';
 
@@ -45,6 +48,10 @@ class FallbackExpressionCompiler
 
             if (! $branch instanceof CompiledExpression) {
                 continue;
+            }
+
+            if (! $source->isLiteral() && self::isTextual($outputType)) {
+                $branch = self::withLabels($branch, $source, $baseModel, $driver);
             }
 
             $sql = self::applyBlankHandling($branch->sql, $source, $definition, $outputType, $driver);
@@ -67,6 +74,14 @@ class FallbackExpressionCompiler
         }
 
         return new CompiledExpression('COALESCE(' . implode(', ', $branches) . ')', $bindings);
+    }
+
+    /**
+     * True when a fallback over this field shows the same thing a normal column on the model does.
+     */
+    public static function canDisplaySource(string $modelClass, string $field): bool
+    {
+        return FallbackSourceDisplay::displayableFields($modelClass, [$field]) !== [];
     }
 
     /**
@@ -94,7 +109,7 @@ class FallbackExpressionCompiler
     private static function compileSource(FallbackSourceData $source, Model $baseModel): ?CompiledExpression
     {
         if ($source->isLiteral()) {
-            if ($source->literal === null || $source->literal === '') {
+            if (trim((string) $source->literal) === '') {
                 return null;
             }
 
@@ -106,11 +121,11 @@ class FallbackExpressionCompiler
         }
 
         if ($source->isCustomField()) {
-            if ($source->relationship !== null && $source->relationship !== '' && ! ModelService::isRelationshipAllowed($baseModel, $source->relationship)) {
-                return null;
-            }
+            return self::compileCustomField($source, $baseModel);
+        }
 
-            return CustomFieldExpressionCompiler::compile($baseModel, $source->field, $source->relationship);
+        if (ModelService::isVirtualColumn($source->field)) {
+            return self::compileVirtualColumn($source, $baseModel);
         }
 
         if ($source->relationship !== null && $source->relationship !== '') {
@@ -126,6 +141,83 @@ class FallbackExpressionCompiler
         );
     }
 
+    private static function compileCustomField(FallbackSourceData $source, Model $baseModel): ?CompiledExpression
+    {
+        if ($source->relationship === null || $source->relationship === '') {
+            return CustomFieldExpressionCompiler::compile($baseModel, (string) $source->field);
+        }
+
+        if (! ModelService::isRelationshipAllowed($baseModel, $source->relationship)) {
+            return null;
+        }
+
+        if (! ModelService::isToOnePath($baseModel, $source->relationship)) {
+            return CustomFieldExpressionCompiler::compile($baseModel, (string) $source->field, $source->relationship);
+        }
+
+        // Reads the value of the row the path resolves, so a one-of-many or ordered relation
+        // picks the same record for a custom field as for an ordinary one.
+        $ownerKey = RelationColumnExpressionCompiler::compileKey($baseModel, $source->relationship);
+
+        return $ownerKey instanceof CompiledExpression
+            ? CustomFieldExpressionCompiler::compile($baseModel, (string) $source->field, $source->relationship, $ownerKey)
+            : null;
+    }
+
+    /**
+     * A virtual column's SQL is written against the report's own table, and nothing makes a
+     * host's expression safe to point at a related table's alias, so only the report's own
+     * virtual columns compile.
+     */
+    private static function compileVirtualColumn(FallbackSourceData $source, Model $baseModel): ?CompiledExpression
+    {
+        if ($source->relationship !== null && $source->relationship !== '') {
+            return null;
+        }
+
+        $sql = self::virtualColumnSql($baseModel, (string) $source->field);
+
+        return $sql === null ? null : new CompiledExpression("({$sql})");
+    }
+
+    /**
+     * @internal
+     */
+    public static function virtualColumnSql(Model $model, string $field): ?string
+    {
+        try {
+            $definition = ModelService::getVirtualColumnDefinitions($model::class)[ModelService::getVirtualColumnKey($field)] ?? null;
+            $sql = trim((string) $definition?->toSql($model->getTable()));
+        } catch (Throwable $e) {
+            Log::warning('DataLens: could not compile virtual column fallback source', [
+                'field' => $field,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+
+        return $sql === '' ? null : $sql;
+    }
+
+    private static function withLabels(CompiledExpression $branch, FallbackSourceData $source, Model $baseModel, string $driver): CompiledExpression
+    {
+        $ownerClass = blank($source->relationship)
+            ? $baseModel::class
+            : ModelService::getClassFromRelationship($baseModel, $source->relationship);
+
+        if ($ownerClass === null) {
+            return $branch;
+        }
+
+        return FallbackSourceDisplay::withLabels(
+            $branch,
+            blank($source->relationship) ? $baseModel : app($ownerClass),
+            (string) $source->field,
+            $driver,
+        );
+    }
+
     /**
      * Only text branches get the blank wrapper. Postgres raises an error for
      * TRIM() over a non-text column, so this must be type-gated rather than
@@ -138,23 +230,16 @@ class FallbackExpressionCompiler
         ColumnType $outputType,
         string $driver,
     ): string {
-        if (! $definition->treatBlankAsMissing) {
+        if (! self::isTextual($outputType) || $source->isLiteral()) {
             return $sql;
         }
 
-        if (! self::isTextual($outputType)) {
-            return $sql;
-        }
-
-        if ($source->isLiteral()) {
-            return $sql;
-        }
-
+        // Postgres also refuses a COALESCE over branches of different types.
         if ($driver === self::DRIVER_PGSQL) {
-            return "NULLIF(TRIM(({$sql})::text), '')";
+            $sql = "({$sql})::text";
         }
 
-        return "NULLIF(TRIM({$sql}), '')";
+        return $definition->treatBlankAsMissing ? "NULLIF(TRIM({$sql}), '')" : $sql;
     }
 
     private static function isTextual(ColumnType $type): bool

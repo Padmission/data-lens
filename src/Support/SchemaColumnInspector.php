@@ -24,6 +24,20 @@ class SchemaColumnInspector
         return self::connectionTableHasColumn($connection, $model->getTable(), $column);
     }
 
+    /**
+     * The column a report is sorted by until someone picks another one.
+     */
+    public static function defaultSortColumn(Model $model): ?string
+    {
+        $columns = DB::connection(DataLens::resolveConnectionFor($model))
+            ->getSchemaBuilder()
+            ->getColumnListing($model->getTable());
+
+        $primaryKey = $model->getKeyName();
+
+        return $primaryKey && in_array($primaryKey, $columns, true) ? $primaryKey : ($columns[0] ?? null);
+    }
+
     public static function connectionTableHasColumn(Connection $connection, string $table, string $column): bool
     {
         try {

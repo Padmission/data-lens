@@ -116,6 +116,38 @@ class RelationshipPathSegment
     }
 
     /**
+     * The whole path in words: "customer → company".
+     */
+    public static function describe(?string $path): string
+    {
+        return implode(' → ', array_map(self::describeSegment(...), self::segments($path)));
+    }
+
+    /**
+     * The first level with a count of the levels after it: "customer (+1)".
+     */
+    public static function shortLabel(?string $path): string
+    {
+        $segments = self::segments($path);
+
+        if ($segments === []) {
+            return '';
+        }
+
+        $label = self::describeSegment($segments[0]);
+        $additionalLevels = count($segments) - 1;
+
+        return $additionalLevels === 0 ? $label : "{$label} (+{$additionalLevels})";
+    }
+
+    private static function describeSegment(string $segment): string
+    {
+        [$relation, $morphTarget] = self::decodeSegment($segment);
+
+        return $morphTarget === null ? $relation : $relation . ' → ' . class_basename($morphTarget);
+    }
+
+    /**
      * Decode a column config's "relationship" key into per-level form fields.
      * Returns the column with first/second/third_level_relationship and
      * matching morph_target keys populated based on the encoded path.

@@ -20,6 +20,7 @@ use Padmission\DataLens\DataLens;
 use Padmission\DataLens\Models\CustomReport;
 use Padmission\DataLens\Models\DataLensDashboardWidgetConfiguration;
 use Padmission\DataLens\Services\ReportDataService;
+use Padmission\DataLens\Support\SchemaColumnInspector;
 use Padmission\DataLens\Support\WidgetAuthorization;
 use Padmission\DataLens\Widgets\CustomDashboards\Concerns\LoadsDataLensConfiguration;
 
@@ -140,18 +141,7 @@ class DataLensReportTableWidget extends TableWidget
 
     protected function getDefaultSortColumn(CustomReport $report): ?string
     {
-        $modelInstance = new $report->data_model;
-        $connection = DataLens::resolveConnectionFor($modelInstance);
-        $columns = $modelInstance->resolveConnection($connection)
-            ->getSchemaBuilder()
-            ->getColumnListing($modelInstance->getTable());
-
-        $primaryKey = $modelInstance->getKeyName();
-        if ($primaryKey && in_array($primaryKey, $columns)) {
-            return $primaryKey;
-        }
-
-        return $columns[0] ?? null;
+        return SchemaColumnInspector::defaultSortColumn(new $report->data_model);
     }
 
     protected function getTableHeading(): ?string

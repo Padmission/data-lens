@@ -70,11 +70,7 @@ class AttributeFinder
 
     protected function getPhpType(?string $cast, array $column): string
     {
-        $type = $this->getPhpTypeFromCast($cast);
-
-        $type ??= $this->getPhpTypeFromColumn($column);
-
-        return $type;
+        return $this->getPhpTypeFromCast($cast) ?? $this->getPhpTypeFromColumn($column);
     }
 
     protected function getPhpTypeFromCast(?string $cast): ?string

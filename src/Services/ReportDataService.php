@@ -26,6 +26,7 @@ use Padmission\DataLens\Support\ColumnStateFormatter;
 use Padmission\DataLens\Support\KeyTiebreaker;
 use Padmission\DataLens\Support\ModelLabelResolver;
 use Padmission\DataLens\Support\RelationshipPathSegment;
+use Padmission\DataLens\Support\SchemaColumnInspector;
 use Padmission\DataLens\Support\TenantColumnInspector;
 use Padmission\DataLens\Support\TenantResolver;
 use Padmission\DataLens\Support\Utils;
@@ -52,7 +53,8 @@ class ReportDataService
 
     /**
      * One list of values per record, in column order, without the display keys
-     * that aliases and repeated column names would collapse.
+     * that aliases and repeated column names would collapse. The records are the first ones
+     * the report page shows.
      *
      * @return array<int, array<int, mixed>>
      */
@@ -64,7 +66,13 @@ class ReportDataService
 
         $columns = $this->getColumns($report);
 
-        return $this->getRawData($report, $limit)
+        $query = $this->buildQuery($report);
+        $sortColumn = SchemaColumnInspector::defaultSortColumn($query->getModel());
+
+        return $query
+            ->when($sortColumn, fn (Builder $query, string $column): Builder => $query->orderBy($query->qualifyColumn($column)))
+            ->limit($limit)
+            ->get()
             ->map(fn ($record): array => array_map(fn ($column) => $this->extractColumnValue($column, $record), array_values($columns)))
             ->all();
     }

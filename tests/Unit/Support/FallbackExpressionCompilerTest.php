@@ -51,6 +51,13 @@ test('never wraps a non-text output type in TRIM', function (ColumnType $type): 
     expect($compiled->sql)->not->toContain('TRIM');
 })->with([ColumnType::NUMBER, ColumnType::DATE, ColumnType::DATE_TIME, ColumnType::MONEY, ColumnType::BOOLEAN]);
 
+test('skips a constant that is only spaces', function (): void {
+    $definition = FallbackDefinition::from(['sources' => [['type' => 'literal', 'literal' => '  ']]]);
+
+    expect(FallbackExpressionCompiler::unresolvableSources($definition, new Post))->toHaveCount(1)
+        ->and(FallbackExpressionCompiler::compile($definition, new Post, ColumnType::TEXT)->isNull())->toBeTrue();
+});
+
 test('binds literal sources instead of interpolating them', function (): void {
     $malicious = "N/A'; DROP TABLE users; --";
 
