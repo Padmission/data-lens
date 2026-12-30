@@ -62,7 +62,8 @@ class FallbackColumnNaming
     {
         $model = app($dataModel);
 
-        return ModelService::isStoredColumn($model, $name)
+        return ModelService::isCustomField($name)
+            || ModelService::isStoredColumn($model, $name)
             || $model->hasGetMutator($name)
             || $model->hasAttributeMutator($name)
             || $model->hasCast($name)

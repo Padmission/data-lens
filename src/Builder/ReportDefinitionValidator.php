@@ -99,7 +99,7 @@ class ReportDefinitionValidator
      */
     private function assertColumnsListed(ReportDefinition $definition, FilterAllowlist $allowlist, array $storedSources): void
     {
-        $fallbacks = [];
+        $fallbackNames = [];
         $selectedNames = $this->selectedNames($definition);
 
         foreach ($definition->columns as $column) {
@@ -117,14 +117,14 @@ class ReportDefinitionValidator
                 $this->assertFallbackListed($column, $label, $allowlist, $storedSources);
 
                 // Two different columns under one name select under one SQL alias, so both would show the last one.
+                // A repeat of one column gets a numbered name, which can be a field of the model.
                 $name = strtolower(FallbackColumnNaming::alias($column));
 
-                if (in_array($name, $selectedNames, true)
-                    || (isset($fallbacks[$name]) && $fallbacks[$name] !== [$column->type, $column->fallback?->toArray()])) {
+                if (in_array($name, [...$selectedNames, ...$fallbackNames], true)) {
                     throw $this->error('fallback_name_repeated', ['label' => $label]);
                 }
 
-                $fallbacks[$name] = [$column->type, $column->fallback?->toArray()];
+                $fallbackNames[] = $name;
 
                 continue;
             }

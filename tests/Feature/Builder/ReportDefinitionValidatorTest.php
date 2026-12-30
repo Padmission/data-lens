@@ -412,6 +412,13 @@ it('refuses two different fallback columns under one field name', function (): v
         ->toThrow(InvalidReportDefinition::class, 'The column Best name has the same name as another column.');
 });
 
+it('refuses the same fallback column twice', function (): void {
+    $column = fallbackColumn([['field' => 'title'], ['type' => 'literal', 'literal' => 'None']], ['alias' => ['alias' => 'custom_fields']]);
+
+    expect(fn () => definitionValidator()->validate(postDefinition([$column, $column]), nestedPostAllowlist()))
+        ->toThrow(InvalidReportDefinition::class, 'The column Best title has the same name as another column.');
+});
+
 it('refuses a virtual column source it cannot read, with or without an allowlist', function (array $source, bool $listed): void {
     $definition = postDefinition([fallbackColumn([$source, ['type' => 'literal', 'literal' => 'None']])], overrides: ['data_model' => PostWithGuardedAttributes::class]);
     $allowlist = $listed ? fallbackGuardAllowlist(['title', 'virtual::empty']) : null;
@@ -470,6 +477,7 @@ it('refuses a fallback column whose own name reaches past its sources', function
     'alias with a line break' => [['alias' => ['alias' => "best\n"]]],
     'path as alias' => [['alias' => ['alias' => 'user.email']]],
     'custom field as alias' => [['alias' => ['alias' => 'custom_fields__secret']]],
+    'alias that becomes a custom field' => [['alias' => ['alias' => 'customFields_Secret']]],
     'name whose column is an accessor' => [['field' => 'secret']],
 ]);
 
