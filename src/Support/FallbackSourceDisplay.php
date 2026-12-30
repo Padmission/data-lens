@@ -102,7 +102,8 @@ class FallbackSourceDisplay
             ...self::displayableFields($modelClass, $fields),
             ...array_filter($fields, fn (string $field): bool => self::isReadableClassCast($model, $field)
                 && ! $model->hasGetMutator($field)
-                && ! $model->hasAttributeGetMutator($field)),
+                && ! $model->hasAttributeGetMutator($field)
+                && ! self::isCipherSweetField($model, $field)),
         ];
     }
 

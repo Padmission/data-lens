@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Filament\Support\Contracts\HasLabel;
 use Illuminate\Contracts\Database\Eloquent\CastsAttributes;
 use Illuminate\Database\Eloquent\Casts\AsEncryptedCollection;
+use Illuminate\Database\Eloquent\Casts\AsStringable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +21,7 @@ use Padmission\DataLens\Models\CustomReport;
 use Padmission\DataLens\Services\ReportDataService;
 use Padmission\DataLens\Services\SummaryDataService;
 use Padmission\DataLens\Support\FallbackExpressionCompiler;
+use Padmission\DataLens\Support\FallbackSourceDisplay;
 use Padmission\DataLens\Tests\Fixtures\Enums\Priority;
 use Padmission\DataLens\Tests\Fixtures\Models\Contact;
 use Padmission\DataLens\Tests\Fixtures\Models\EnumStatusOrder;
@@ -160,6 +162,14 @@ class LabelCipherSweetContact extends Contact
                 return ['phone'];
             }
         };
+    }
+}
+
+class LabelCipherSweetCastContact extends LabelCipherSweetContact
+{
+    protected function casts(): array
+    {
+        return ['phone' => AsStringable::class, 'email' => AsStringable::class];
     }
 }
 
@@ -390,6 +400,11 @@ it('says which fields a fallback can show as a normal column does', function (st
     'excluded column' => [User::class, 'password', false],
     'not a model' => [stdClass::class, 'name', false],
 ]);
+
+it('offers a field with a class cast unless CipherSweet encrypts it', function (): void {
+    expect(FallbackSourceDisplay::offeredFields(LabelCipherSweetCastContact::class, ['name', 'email', 'phone']))->toContain('name', 'email')
+        ->not->toContain('phone');
+});
 
 it('says which custom fields a fallback can show', function (string $type, array $attributes, bool $expected): void {
     config()->set('data-lens.integrations.custom_fields', true);
